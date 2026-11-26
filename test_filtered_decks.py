@@ -2423,7 +2423,9 @@ def test_unlock_tombe_in_essentiel_and_labels():
 
 def test_unlock_scaffold_only_without_unsuspending(qapp, temp_unlock_collection):
     from Anki_EDN_Installer.unlock_item import (
+        MODE_COMPLET,
         MODE_ESSENTIEL,
+        MODE_RANG_A,
         UnlockItemDialog,
         get_all_edn_items,
         search_edn_items,
@@ -2438,36 +2440,57 @@ def test_unlock_scaffold_only_without_unsuspending(qapp, temp_unlock_collection)
     endo = search_edn_items(get_all_edn_items(col), "152")[0]
     assert endo.active_count == 2
     assert endo.active_new_count == 2
+    assert endo.get_mode_active_new_count(MODE_ESSENTIEL) == 1
+    assert endo.get_mode_active_new_count(MODE_RANG_A) == 1
+    assert endo.get_mode_active_new_count(MODE_COMPLET) == 2
     assert endo.suspended_count == 6
 
-    # Scaffolder sans débloquer via l'API
-    res = unlock_studied_item(
+    # 1. En mode Essentiel (sans débloquer) : seule la carte Essentielle (n_sommaire) est traitée,
+    # la carte Rang B (n_rx_b) n'est pas mise en Learn Now ni triée.
+    res_ess = unlock_studied_item(
         col,
         endo,
         mode=MODE_ESSENTIEL,
         apply_scaffolding=True,
-        learn_now=False,
+        learn_now=True,
         rebuild_filtered=False,
         unsuspend=False,
     )
-    assert res["success"] is True
-    assert res["unsuspended_count"] == 0
-    assert res["sorted_new_count"] == 2
-    assert col.get_card(ids_map["n_sommaire"]).due < col.get_card(ids_map["n_rx_b"]).due
+    assert res_ess["success"] is True
+    assert res_ess["unsuspended_count"] == 0
+    assert res_ess["sorted_new_count"] == 1
+    assert res_ess["learn_now_count"] == 1
+    assert col.get_card(ids_map["n_sommaire"]).type == 1
+    assert col.get_card(ids_map["n_sommaire"]).queue == 1
+    assert col.get_card(ids_map["n_rx_b"]).type == 0
+    assert col.get_card(ids_map["n_rx_b"]).queue == 0
+
     # Les 6 autres cartes restent suspendues
-    for key, cid in ids_map.items():
+    for cid in ids_map.values():
         if cid not in manual_cids:
             assert col.get_card(cid).queue == -1
 
-    # Vérifier le bouton dans le dialogue Qt
+    # 2. Vérifier le comportement dans le dialogue Qt selon le mode choisi
     dlg = UnlockItemDialog(col=col, initial_query="Endocardite")
+    # n_sommaire est déjà en Learn Now (type=1), seule n_rx_b reste nouvelle active
+    dlg.mode_cards[MODE_ESSENTIEL].radio.setChecked(True)
+    assert dlg.scaffold_only_btn.isEnabled() is False
+    assert dlg.scaffold_only_btn.text() == "Scaffolder sans débloquer"
+
+    dlg.mode_cards[MODE_RANG_A].radio.setChecked(True)
+    assert dlg.scaffold_only_btn.isEnabled() is False  # aucune Rang A nouvelle restante
+    assert dlg.scaffold_only_btn.text() == "Scaffolder sans débloquer"
+
+    dlg.mode_cards[MODE_COMPLET].radio.setChecked(True)
     assert dlg.scaffold_only_btn.isEnabled() is True
-    assert "2" in dlg.scaffold_only_btn.text()
+    assert "(1)" in dlg.scaffold_only_btn.text()
+
     dlg.learn_now_cb.setChecked(False)
     dlg.on_scaffold_only_clicked()
     assert dlg.selected_item.active_count == 2
     assert dlg.selected_item.suspended_count == 6
     assert "aucune carte débloquée" in dlg.feedback_label.text()
+    assert "Item complet, sans déblocage" in dlg.feedback_label.text()
     dlg.close()
 
 
@@ -2505,3 +2528,115 @@ def test_unlock_item_toggle_and_filtered_decks_multitag_note(qapp, temp_unlock_c
     u_dlg = UnlockItemDialog(col=col, initial_query="Endocardite")
     assert hasattr(u_dlg, "filtered_decks_btn")
     u_dlg.close()
+
+
+def test_scaffolding_does_not_dirty_suspended_or_other_deck_cards(temp_unlock_collection):
+    from Anki_EDN_Installer.unlock_item import (
+        MODE_COMPLET,
+        get_all_edn_items,
+        search_edn_items,
+        unlock_studied_item,
+    )
+
+    col, ids_map = temp_unlock_collection
+
+    # Créer un second paquet indépendant avec 5 cartes nouvelles actives en position 0..4
+    other_did = col.decks.add_normal_deck_with_name("Autre Paquet").id
+    basic_nt = col.models.by_name("Basic")
+    other_cids = []
+    for i in range(5):
+        note = col.new_note(basic_nt)
+        note.fields[0] = f"Autre Q{i}"
+        note.fields[1] = f"Autre A{i}"
+        col.add_note(note, other_did)
+        other_cids.append(note.cards()[0].id)
+    col.sched.reposition_new_cards(other_cids, 0, 1, False, False)
+
+    # Débloquer manuellement 2 cartes de l'item 152 (en laissant 6 cartes de 152 et item 145 suspendues)
+    manual_cids = [ids_map["n_rx_b"], ids_map["n_sommaire"]]
+    col.sched.unsuspend_cards(manual_cids)
+    col.sched.reposition_new_cards(manual_cids, 10, 1, False, False)
+
+    items = get_all_edn_items(col)
+    item_145 = search_edn_items(items, "145")[0]
+    cid_145 = item_145.all_cids[0]
+    suspended_cids = [cid for cid in ids_map.values() if cid not in manual_cids] + [cid_145]
+
+    # 1. learn_now=False sans collision active : aucune carte suspendue ni d'un autre paquet ne passe à usn = -1
+    col.db.execute("UPDATE cards SET usn = 42")
+    baseline_due = {cid: col.get_card(cid).due for cid in suspended_cids + other_cids}
+
+    endo = search_edn_items(get_all_edn_items(col), "152")[0]
+    res = unlock_studied_item(
+        col,
+        endo,
+        mode=MODE_COMPLET,
+        apply_scaffolding=True,
+        learn_now=False,
+        rebuild_filtered=False,
+        unsuspend=False,
+    )
+    assert res["success"] is True
+    assert col.get_card(ids_map["n_sommaire"]).due == 0
+    assert col.get_card(ids_map["n_rx_b"]).due == 1
+    assert set(col.db.list("SELECT id FROM cards WHERE usn = -1")) == set(manual_cids)
+    for cid in suspended_cids + other_cids:
+        card = col.get_card(cid)
+        assert card.usn == 42
+        assert card.due == baseline_due[cid]
+
+    # 2. Collision active dans le même paquet : seule la carte active en collision est décalée après le bloc
+    col.sched.unsuspend_cards([cid_145])
+    col.sched.reposition_new_cards([cid_145], 0, 1, False, False)
+    col.sched.reposition_new_cards(manual_cids, 10, 1, False, False)
+    col.db.execute("UPDATE cards SET usn = 42")
+    still_suspended = [cid for cid in ids_map.values() if cid not in manual_cids]
+
+    res2 = unlock_studied_item(
+        col,
+        search_edn_items(get_all_edn_items(col), "152")[0],
+        mode=MODE_COMPLET,
+        apply_scaffolding=True,
+        learn_now=False,
+        rebuild_filtered=False,
+        unsuspend=False,
+    )
+    assert res2["success"] is True
+    assert col.get_card(ids_map["n_sommaire"]).due == 0
+    assert col.get_card(ids_map["n_rx_b"]).due == 1
+    assert col.get_card(cid_145).due == 2
+    assert col.get_card(cid_145).usn == -1
+    assert set(col.db.list("SELECT id FROM cards WHERE usn = -1")) == set(manual_cids) | {cid_145}
+    for cid in still_suspended + other_cids:
+        card = col.get_card(cid)
+        assert card.usn == 42
+        assert card.due == baseline_due[cid]
+
+    # 3. learn_now=True : aucun appel à reposition_new_cards, même la carte active à due=0 reste intacte
+    col.sched.reposition_new_cards([cid_145], 0, 1, False, False)
+    col.sched.reposition_new_cards(manual_cids, 10, 1, False, False)
+    col.db.execute("UPDATE cards SET usn = 42")
+
+    res3 = unlock_studied_item(
+        col,
+        search_edn_items(get_all_edn_items(col), "152")[0],
+        mode=MODE_COMPLET,
+        apply_scaffolding=True,
+        learn_now=True,
+        rebuild_filtered=False,
+        unsuspend=False,
+    )
+    assert res3["success"] is True
+    assert res3["learn_now_count"] == 2
+    c_som = col.get_card(ids_map["n_sommaire"])
+    c_rxb = col.get_card(ids_map["n_rx_b"])
+    assert c_som.type == 1 and c_som.queue == 1
+    assert c_rxb.type == 1 and c_rxb.queue == 1
+    assert c_som.due < c_rxb.due
+    assert set(col.db.list("SELECT id FROM cards WHERE usn = -1")) == set(manual_cids)
+    assert col.get_card(cid_145).usn == 42
+    assert col.get_card(cid_145).due == 0
+    for cid in still_suspended + other_cids:
+        card = col.get_card(cid)
+        assert card.usn == 42
+        assert card.due == baseline_due[cid]

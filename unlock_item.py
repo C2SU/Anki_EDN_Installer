@@ -606,6 +606,17 @@ class EdnItemEntry:
             and self.card_meta.get(cid, {}).get("card_queue") == 0
         )
 
+    def get_mode_active_new_count(self, mode: str) -> int:
+        """Nombre de cartes actives encore nouvelles (type=0, queue=0) appartenant au mode donné."""
+        mode_set = self.mode_cids.get(mode, set())
+        return sum(
+            1
+            for cid in self.active_cids
+            if cid in mode_set
+            and self.card_meta.get(cid, {}).get("card_type") == 0
+            and self.card_meta.get(cid, {}).get("card_queue") == 0
+        )
+
     def get_mode_counts(self, mode: str) -> Tuple[int, int, int]:
         """Retourne (a_debloquer, total_mode, deja_actives_dans_mode)."""
         total_mode = len(self.mode_cids.get(mode, set()))
@@ -1024,29 +1035,89 @@ def compute_scaffolding_order(
     return sorted_cids, breakdown
 
 
-def _reposition_new_cards_safe(col, sorted_cids: List[int], starting_from: int = 0) -> None:
-    """Repositionne les nouvelles cartes en tête de file dans l'ordre Scaffolding exact."""
-    if not col or not sorted_cids:
+_MAX_ACTIVE_SHIFT_CARDS = 500
+
+
+def _reposition_batch_no_shift(col, card_ids: List[int], starting_from: int) -> None:
+    """Appelle reposition_new_cards avec shift_existing=False (sans jamais décaler toute la collection)."""
+    if not col or not card_ids:
         return
     try:
         col.sched.reposition_new_cards(
-            card_ids=sorted_cids,
+            card_ids=card_ids,
             starting_from=starting_from,
             step_size=1,
             randomize=False,
-            shift_existing=True,
+            shift_existing=False,
         )
     except TypeError:
         # Compatibilité éventuelle si l'ordre positionnel diffère
-        col.sched.reposition_new_cards(sorted_cids, starting_from, 1, False, True)
+        col.sched.reposition_new_cards(card_ids, starting_from, 1, False, False)
     except Exception as e:
         log_error(f"Repositionnement via sched échoué ({e}), repli SQLite direct.")
-        for idx, cid in enumerate(sorted_cids):
+        now_ts = int(time.time())
+        for idx, cid in enumerate(card_ids):
             col.db.execute(
-                "UPDATE cards SET due = ?, usn = -1 WHERE id = ? AND type = 0",
+                "UPDATE cards SET due = ?, mod = ?, usn = -1 WHERE id = ? AND type = 0",
                 starting_from + idx,
+                now_ts,
                 cid,
             )
+
+
+def _reposition_new_cards_safe(col, sorted_cids: List[int], starting_from: int = 0) -> None:
+    """
+    Repositionne les nouvelles cartes en tête de file dans l'ordre Scaffolding exact,
+    sans jamais utiliser shift_existing=True (qui marquerait des milliers de cartes
+    suspendues ou d'autres paquets avec usn = -1 pour la synchronisation).
+    Ne décale au maximum que le préfixe contigu de cartes nouvelles actives (queue = 0)
+    du ou des mêmes paquets dont le `due` entrerait en collision.
+    """
+    if not col or not sorted_cids:
+        return
+
+    start_pos = max(0, int(starting_from))
+    cids_int = [int(c) for c in sorted_cids]
+    sorted_set = set(cids_int)
+
+    to_shift: List[int] = []
+    exceeded_cap = False
+    try:
+        dids: Set[int] = set()
+        for i in range(0, len(cids_int), 500):
+            chunk = cids_int[i:i + 500]
+            ph = ",".join(str(c) for c in chunk)
+            dids.update(
+                int(d) for d in col.db.list(f"SELECT DISTINCT did FROM cards WHERE id IN ({ph})")
+            )
+
+        if dids:
+            did_ph = ",".join(str(d) for d in sorted(dids))
+            other_active = col.db.all(
+                f"SELECT id, due FROM cards "
+                f"WHERE type = 0 AND queue = 0 AND due >= ? AND did IN ({did_ph}) "
+                f"ORDER BY due ASC, id ASC",
+                start_pos,
+            )
+            next_free = start_pos + len(cids_int)
+            for cid, due in other_active:
+                cid_int = int(cid)
+                if cid_int in sorted_set:
+                    continue
+                if int(due) >= next_free:
+                    break
+                to_shift.append(cid_int)
+                next_free += 1
+                if len(to_shift) > _MAX_ACTIVE_SHIFT_CARDS:
+                    exceeded_cap = True
+                    break
+    except Exception:
+        to_shift = []
+        exceeded_cap = False
+
+    _reposition_batch_no_shift(col, cids_int, start_pos)
+    if to_shift and not exceeded_cap:
+        _reposition_batch_no_shift(col, to_shift, start_pos + len(cids_int))
 
 
 def scaffolding_sort_cards(
@@ -1054,11 +1125,12 @@ def scaffolding_sort_cards(
     cids: List[int],
     item_entry: Optional[EdnItemEntry] = None,
     starting_from: int = 0,
+    reposition: bool = True,
 ) -> Dict[str, Any]:
     """
     Filtre les cartes nouvelles actives parmi `cids`, les trie selon le Scaffolding
     pédagogique (Sommaire -> Définitions & Sémiologie -> Examens complémentaires -> Thérapeutique/Scores)
-    et les place en tête de file (dès `starting_from`).
+    et les place en tête de file (dès `starting_from`) si `reposition=True`.
     """
     if not col or not cids:
         return {"sorted_cids": [], "sorted_count": 0, "tier_breakdown": {0: 0, 1: 0, 2: 0, 3: 0}}
@@ -1072,7 +1144,8 @@ def scaffolding_sort_cards(
         return {"sorted_cids": [], "sorted_count": 0, "tier_breakdown": {0: 0, 1: 0, 2: 0, 3: 0}}
 
     sorted_cids, breakdown = compute_scaffolding_order(col, new_active_cids, item_entry=item_entry)
-    _reposition_new_cards_safe(col, sorted_cids, starting_from=starting_from)
+    if reposition:
+        _reposition_new_cards_safe(col, sorted_cids, starting_from=starting_from)
 
     return {
         "sorted_cids": sorted_cids,
@@ -1156,11 +1229,13 @@ def unlock_studied_item(
 ) -> Dict[str, Any]:
     """
     Débloque (si `unsuspend=True`) les cartes suspendues de `item_entry` correspondant à `mode`,
-    applique éventuellement le tri « Scaffolding » aux nouvelles cartes actives de cet item,
-    et les place si demandé en apprentissage immédiat (« Learn Now ») dans le bon ordre.
+    applique éventuellement le tri « Scaffolding » aux nouvelles cartes actives de cet item
+    dans le périmètre de `mode`, et les place si demandé en apprentissage immédiat (« Learn Now »)
+    dans le bon ordre.
 
     Lorsque `unsuspend=False`, aucune carte n'est débloquée : le tri Scaffolding (et Learn Now)
-    s'applique uniquement aux nouvelles cartes déjà actives de l'item (ex. débloquées manuellement).
+    s'applique uniquement aux nouvelles cartes déjà actives de l'item appartenant au `mode` choisi
+    (ex. débloquées manuellement, sans toucher aux cartes de rang B hors périmètre).
     """
     if col is None:
         if mw is None or mw.col is None:
@@ -1170,11 +1245,10 @@ def unlock_studied_item(
     if mode not in (MODE_ESSENTIEL, MODE_RANG_A, MODE_COMPLET):
         mode = MODE_ESSENTIEL
 
+    target_cids = sorted(item_entry.mode_cids.get(mode, set()))
     if unsuspend:
-        target_cids = sorted(item_entry.mode_cids.get(mode, set()))
         to_unsuspend = sorted(item_entry.mode_to_unlock_cids.get(mode, set()))
     else:
-        target_cids = sorted(item_entry.all_cids)
         to_unsuspend = []
 
     if to_unsuspend:
@@ -1191,6 +1265,7 @@ def unlock_studied_item(
             cids=target_cids,
             item_entry=item_entry,
             starting_from=starting_from,
+            reposition=not learn_now,
         )
 
     learn_now_count = 0
@@ -1212,8 +1287,9 @@ def unlock_studied_item(
         except Exception as e:
             log_error(f"Erreur reconstruction paquets filtrés après déblocage : {e}")
 
+    action_log = "Item débloqué" if unsuspend else "Scaffolding sans déblocage"
     log(
-        f"Item débloqué ({item_entry.title}, mode={mode}) : "
+        f"{action_log} ({item_entry.title}, mode={mode}) : "
         f"{len(to_unsuspend)} débloquées, {sort_res['sorted_count']} nouvelles triées (Scaffolding), "
         f"{learn_now_count} en apprentissage immédiat (Learn Now)."
     )
@@ -1747,8 +1823,8 @@ class UnlockItemDialog(QDialog):
         self.scaffold_only_btn = QPushButton("Scaffolder sans débloquer")
         self.scaffold_only_btn.setToolTip(
             "Applique le tri Scaffolding (et Learn Now si coché) uniquement aux nouvelles cartes "
-            "déjà actives de cet item (ex. débloquées manuellement dans Parcourir), sans débloquer "
-            "de cartes supplémentaires."
+            "déjà actives de cet item qui appartiennent au mode sélectionné "
+            "(Essentielles, Rang A complet ou Item complet), sans débloquer de cartes supplémentaires."
         )
         self.scaffold_only_btn.clicked.connect(self.on_scaffold_only_clicked)
         footer.addWidget(self.scaffold_only_btn)
@@ -1905,7 +1981,7 @@ class UnlockItemDialog(QDialog):
         to_unlock, total_m, _ = self.selected_item.get_mode_counts(mode)
         apply_scaff = self.scaffolding_cb.isChecked()
         learn_now = self.learn_now_cb.isChecked()
-        active_new_n = self.selected_item.active_new_count
+        active_new_n = self.selected_item.get_mode_active_new_count(mode)
 
         self.scaffold_only_btn.setEnabled(active_new_n > 0 and (apply_scaff or learn_now))
         if active_new_n > 0:
@@ -1991,7 +2067,7 @@ class UnlockItemDialog(QDialog):
         rebuilt_n = res.get("rebuilt_filtered_decks", 0)
         if rebuilt_n > 0:
             msg_parts.append(f"{rebuilt_n} paquet{'s' if rebuilt_n > 1 else ''} filtré{'s' if rebuilt_n > 1 else ''} actualisé{'s' if rebuilt_n > 1 else ''}")
-        scope_lbl = MODE_LABELS[mode] if unsuspend else "Scaffolding sans déblocage"
+        scope_lbl = MODE_LABELS[mode] if unsuspend else f"{MODE_LABELS[mode]}, sans déblocage"
         self.feedback_label.setText(f"{res['item_title']} ({scope_lbl}) : {', '.join(msg_parts)}.")
         self.feedback_banner.setVisible(True)
 
