@@ -2528,9 +2528,21 @@ class EDNSettingsDialog(QDialog):
         self.cb_tombe_stars.setChecked(self.prefs.get("showTombeStars", True))
         self.cb_tombe_stars.setToolTip(
             "Affiche en haut à gauche des cartes (recto et verso) autant d'étoiles que d'occurrences\n"
-            "d'annales où la carte est tombée (tag tombé::X-fois, max 3 ; sources dans Références)."
+            "d'annales où la carte est tombée (tag tombé::X-fois, maximum configurable, 3 par défaut ; sources dans Références)."
         )
         tombe_row.addWidget(self.cb_tombe_stars)
+
+        self.spin_max_tombe_stars = QSpinBox()
+        self.spin_max_tombe_stars.setRange(1, 20)
+        self.spin_max_tombe_stars.setValue(int(self.prefs.get("maxTombeStars", 3)))
+        self.spin_max_tombe_stars.setPrefix("Max : ")
+        self.spin_max_tombe_stars.setSuffix(" ★")
+        self.spin_max_tombe_stars.setMaximumWidth(100)
+        self.spin_max_tombe_stars.setToolTip(
+            "Nombre maximal d'étoiles « tombé » affichées en haut à gauche des cartes (3 par défaut)."
+        )
+        tombe_row.addWidget(self.spin_max_tombe_stars)
+
         tombe_row.addStretch()
         self.cb_tombe_stars_mobile = QCheckBox("Activer sur mobile")
         self.cb_tombe_stars_mobile.setMinimumWidth(145)
@@ -2540,6 +2552,16 @@ class EDNSettingsDialog(QDialog):
         )
         tombe_row.addWidget(self.cb_tombe_stars_mobile)
         gv_layout.addLayout(tombe_row)
+
+        def _update_tombe_stars_state():
+            self.spin_max_tombe_stars.setEnabled(
+                self.cb_tombe_stars.isChecked() or self.cb_tombe_stars_mobile.isChecked()
+            )
+
+        self.cb_tombe_stars.stateChanged.connect(lambda _s: _update_tombe_stars_state())
+        self.cb_tombe_stars_mobile.stateChanged.connect(lambda _s: _update_tombe_stars_state())
+        _update_tombe_stars_state()
+        self._update_tombe_stars_state = _update_tombe_stars_state
 
 
 
@@ -4169,6 +4191,11 @@ class EDNSettingsDialog(QDialog):
 
         self.cb_tombe_stars_mobile.setChecked(DEFAULT_PREFS["showTombeStarsMobile"])
 
+        self.spin_max_tombe_stars.setValue(DEFAULT_PREFS["maxTombeStars"])
+
+        if hasattr(self, "_update_tombe_stars_state"):
+            self._update_tombe_stars_state()
+
         self.cb_flags.setChecked(DEFAULT_PREFS["showFlagBorders"])
 
         self.cb_virtual_new_pc.setChecked(DEFAULT_PREFS["virtualBlueFlagForNewCards"])
@@ -4441,6 +4468,8 @@ class EDNSettingsDialog(QDialog):
         self.prefs["showTombeStars"] = self.cb_tombe_stars.isChecked()
 
         self.prefs["showTombeStarsMobile"] = self.cb_tombe_stars_mobile.isChecked()
+
+        self.prefs["maxTombeStars"] = self.spin_max_tombe_stars.value()
 
         self.prefs["showFlagBorders"] = self.cb_flags.isChecked()
 

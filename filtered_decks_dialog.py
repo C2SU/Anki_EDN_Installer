@@ -11,6 +11,7 @@ from aqt.utils import showInfo, showWarning, askUser, tooltip
 from .filtered_decks import (
     ROOT_DECK_NAME,
     normalize_tag_key,
+    sort_specialties_by_priority,
     analyze_edn_curriculum,
     generate_filtered_hierarchy,
     generate_ecos_deck,
@@ -70,6 +71,95 @@ class NoWheelSpinBox(QSpinBox):
 
     def wheelEvent(self, event: QWheelEvent):
         event.ignore()
+
+
+class PriorityCurriculumTreeWidget(QTreeWidget):
+    """Arborescence supportant le réordonnancement par glisser-déposer des matières racines."""
+
+    specialtyOrderChanged = pyqtSignal(list)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._priority_mode: bool = False
+
+    def set_priority_mode(self, enabled: bool):
+        """Active ou désactive le glisser-déposer interne pour les matières."""
+        self._priority_mode = bool(enabled)
+        if self._priority_mode:
+            self.setDragEnabled(True)
+            self.setAcceptDrops(True)
+            self.setDropIndicatorShown(True)
+            self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+            self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        else:
+            self.setDragEnabled(False)
+            self.setAcceptDrops(False)
+            self.setDropIndicatorShown(False)
+            self.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop)
+
+    def dragMoveEvent(self, event):
+        """N'autorise le déplacement que pour les spécialités racines en mode priorité."""
+        if not self._priority_mode:
+            event.ignore()
+            return
+        dragged = self.currentItem()
+        if not dragged or not getattr(dragged, "is_specialty", False) or dragged.parent() is not None:
+            event.ignore()
+            return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        """Déplace manuellement l'élément top-level sans recourir à InternalMove Qt pour préserver la sous-classe."""
+        if not self._priority_mode:
+            event.ignore()
+            return
+        dragged = self.currentItem()
+        if not dragged or not getattr(dragged, "is_specialty", False) or dragged.parent() is not None:
+            event.ignore()
+            return
+
+        src_index = self.indexOfTopLevelItem(dragged)
+        if src_index < 0:
+            event.ignore()
+            return
+
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        target_item = self.itemAt(pos)
+        while target_item is not None and target_item.parent() is not None:
+            target_item = target_item.parent()
+
+        drop_pos = self.dropIndicatorPosition()
+        count = self.topLevelItemCount()
+
+        if target_item is None or drop_pos == QAbstractItemView.DropIndicatorPosition.OnViewport:
+            target_index = count - 1
+        else:
+            dst_index = self.indexOfTopLevelItem(target_item)
+            if dst_index < 0:
+                event.ignore()
+                return
+            if drop_pos == QAbstractItemView.DropIndicatorPosition.AboveItem:
+                target_index = dst_index if src_index > dst_index else dst_index - 1
+            else:
+                target_index = dst_index + 1 if src_index > dst_index else dst_index
+            target_index = max(0, min(count - 1, target_index))
+
+        if target_index != src_index:
+            was_expanded = dragged.isExpanded()
+            taken = self.takeTopLevelItem(src_index)
+            if taken is not None:
+                self.insertTopLevelItem(target_index, taken)
+                taken.setExpanded(was_expanded)
+                self.setCurrentItem(taken)
+                new_order = [
+                    self.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole)
+                    for i in range(self.topLevelItemCount())
+                ]
+                self.specialtyOrderChanged.emit([sp for sp in new_order if sp])
+
+        # IgnoreAction empêche QAbstractItemView::startDrag de supprimer l'élément après le drop manuel
+        event.setDropAction(Qt.DropAction.IgnoreAction)
+        event.accept()
 
 
 
@@ -348,6 +438,8 @@ class FilteredDecksDialog(QDialog):
         self.setMinimumSize(940, 620)
         self.curriculum_data = {}
         self.specialty_items: Dict[str, CurriculumTreeWidgetItem] = {}
+        self.specialty_priority_order: List[str] = []
+        self._specialty_base_labels: Dict[str, str] = {}
         self._updating_checks = False
         self._is_first_load = True
 
@@ -440,7 +532,7 @@ class FilteredDecksDialog(QDialog):
         self.unlock_item_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.unlock_item_btn.setToolTip(
             "Rechercher un item étudié, le débloquer progressivement (Essentiel, Rang A, Complet) "
-            "et ordonner les nouvelles cartes avec le tri Scaffolding."
+            "et ordonner les nouvelles cartes avec le tri intelligent."
         )
         self.unlock_item_btn.clicked.connect(self._open_unlock_item_dialog)
         try:
@@ -462,8 +554,9 @@ class FilteredDecksDialog(QDialog):
 
         self.multi_tag_info_label = QLabel(
             "Note : dans Anki, une carte ne peut appartenir qu'à un seul paquet filtré à la fois. "
-            "Les paquets sont créés dans l'ordre : ECOS (si coché), puis disciplines par ordre alphabétique, "
-            "et items par numéro croissant. Les cartes multi-taggées rejoignent donc le premier paquet correspondant créé."
+            "Les paquets sont créés selon l'ordre de priorité des matières défini dans « Sélection uniquement » "
+            "(par défaut : ECOS, puis ordre alphabétique, et items par numéro croissant). "
+            "Les cartes multi-taggées rejoignent donc le premier paquet correspondant créé."
         )
         self.multi_tag_info_label.setWordWrap(True)
         header_layout.addWidget(self.multi_tag_info_label)
@@ -519,6 +612,12 @@ class FilteredDecksDialog(QDialog):
         collapse_all_btn.clicked.connect(lambda: self.tree_widget.collapseAll())
         action_bar.addWidget(collapse_all_btn)
 
+        self.sort_tree_btn = QPushButton("Tri : Cartes ↓")
+        self.sort_tree_btn.setObjectName("ToolBtn")
+        self.sort_tree_btn.setToolTip("Basculer le tri des items entre le plus grand nombre de cartes et l'ordre numérique")
+        self.sort_tree_btn.clicked.connect(self.on_toggle_tree_sort_clicked)
+        action_bar.addWidget(self.sort_tree_btn)
+
         action_bar.addStretch()
 
         self.ecos_btn = QPushButton("Générer le Deck ECOS")
@@ -529,8 +628,41 @@ class FilteredDecksDialog(QDialog):
 
         tree_layout.addLayout(action_bar)
 
+        # Barre contextuelle d'ordonnancement prioritaire (visible uniquement avec "Sélection uniquement")
+        self.priority_bar_widget = QWidget()
+        priority_bar = QHBoxLayout(self.priority_bar_widget)
+        priority_bar.setContentsMargins(0, 0, 0, 0)
+        priority_bar.setSpacing(6)
+
+        priority_hint = QLabel("Priorité d'attribution (haut = prioritaire) :")
+        priority_hint.setObjectName("MutedHint")
+        priority_bar.addWidget(priority_hint)
+
+        self.move_up_btn = QPushButton("Monter")
+        self.move_up_btn.setObjectName("ToolBtn")
+        self.move_up_btn.setToolTip("Monter la matière sélectionnée d'un rang (plus prioritaire)")
+        self.move_up_btn.clicked.connect(lambda: self.move_selected_specialty(-1))
+        priority_bar.addWidget(self.move_up_btn)
+
+        self.move_down_btn = QPushButton("Descendre")
+        self.move_down_btn.setObjectName("ToolBtn")
+        self.move_down_btn.setToolTip("Descendre la matière sélectionnée d'un rang (moins prioritaire)")
+        self.move_down_btn.clicked.connect(lambda: self.move_selected_specialty(1))
+        priority_bar.addWidget(self.move_down_btn)
+
+        priority_bar.addStretch()
+
+        self.reset_priority_btn = QPushButton("Ordre par défaut")
+        self.reset_priority_btn.setObjectName("ToolBtn")
+        self.reset_priority_btn.setToolTip("Rétablir l'ordre par défaut (ECOS puis ordre alphabétique)")
+        self.reset_priority_btn.clicked.connect(self.on_reset_priority_order_clicked)
+        priority_bar.addWidget(self.reset_priority_btn)
+
+        self.priority_bar_widget.setVisible(False)
+        tree_layout.addWidget(self.priority_bar_widget)
+
         # Arborescence hiérarchique (Discipline -> Items -> Sous-parties)
-        self.tree_widget = QTreeWidget()
+        self.tree_widget = PriorityCurriculumTreeWidget()
         self.tree_widget.setHeaderLabels(["Discipline / Item", "Qualification", "Cartes"])
         self.tree_widget.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tree_widget.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -541,6 +673,8 @@ class FilteredDecksDialog(QDialog):
         self.tree_widget.setIndentation(18)
         self.tree_widget.setAnimated(True)
         self.tree_widget.itemChanged.connect(self.on_item_changed)
+        self.tree_widget.specialtyOrderChanged.connect(self.on_tree_specialty_order_changed)
+        self.tree_widget.currentItemChanged.connect(self._update_priority_buttons_state)
         tree_layout.addWidget(self.tree_widget, 1)
 
         # Indicateur dynamique de sélection
@@ -581,9 +715,9 @@ class FilteredDecksDialog(QDialog):
         options_layout.addWidget(status_label)
 
         self.status_combo = NoWheelComboBox()
-        self.status_combo.addItem("À faire aujourd'hui : Dues + Nouvelles (Recommandé)", "due_and_new")
+        self.status_combo.addItem("Uniquement les révisions du jour (Recommandé)", "due_only")
+        self.status_combo.addItem("À faire aujourd'hui : Dues + Nouvelles", "due_and_new")
         self.status_combo.addItem("Toutes les cartes (même celles dues dans longtemps, sans restriction)", "all")
-        self.status_combo.addItem("Uniquement les révisions du jour (Dues)", "due_only")
         self.status_combo.addItem("Uniquement les nouvelles cartes (Bleues)", "new_only")
         options_layout.addWidget(self.status_combo)
 
@@ -605,6 +739,7 @@ class FilteredDecksDialog(QDialog):
 
         self.order_combo = NoWheelComboBox()
         self.order_combo.addItem("Hériter du deck EDN principal (Recommandé)", "inherit")
+        self.order_combo.addItem("Facilité décroissante (FSRS / Intervalles)", "ease_desc")
         self.order_combo.addItem("Ordre d'échéance (Cartes dues en premier)", 6)
         self.order_combo.addItem("Ordre d'ajout (Chronologique / Date de création)", 5)
         self.order_combo.addItem("Aléatoire (Mélange complet)", 1)
@@ -635,6 +770,25 @@ class FilteredDecksDialog(QDialog):
         self.resched_checkbox = QCheckBox("Rééchelonner selon les réponses (FSRS actif)")
         self.resched_checkbox.setChecked(True)
         options_layout.addWidget(self.resched_checkbox)
+
+        # Tri des items et notification session ordonnée
+        self.sort_items_by_cards_cb = QCheckBox("Trier les items par cartes restantes (plus rempli -> vide)")
+        self.sort_items_by_cards_cb.setToolTip("Classe les paquets d'items du plus rempli au plus vide dans l'écran principal d'Anki et en révision ordonnée.")
+        self.sort_items_by_cards_cb.setChecked(False)
+        options_layout.addWidget(self.sort_items_by_cards_cb)
+
+        self.ordered_notify_cb = QCheckBox("Notifier au changement d'item (révision ordonnée)")
+        self.ordered_notify_cb.setToolTip("Affiche un bandeau intégré non natif lors du passage automatique d'un item à l'autre.")
+        self.ordered_notify_cb.setChecked(True)
+        options_layout.addWidget(self.ordered_notify_cb)
+
+        self.ordered_ignore_subdecks_cb = QCheckBox("Mélanger les matières en révision ordonnée (item par item)")
+        self.ordered_ignore_subdecks_cb.setToolTip(
+            "En révision ordonnée depuis la racine, enchaîne directement item par item toutes matières confondues "
+            "(chaque item reste groupé : Généralités puis sous-items). Décoché : regroupe par matière."
+        )
+        self.ordered_ignore_subdecks_cb.setChecked(True)
+        options_layout.addWidget(self.ordered_ignore_subdecks_cb)
 
         right_layout.addWidget(options_group)
 
@@ -771,6 +925,30 @@ class FilteredDecksDialog(QDialog):
         if filter_selected is not None:
             self.filter_only_selected_cb.setChecked(bool(filter_selected))
 
+        # Tri des items par cartes et notification session ordonnée
+        sort_by_cards = self.saved_settings.get("sort_items_by_cards")
+        if sort_by_cards is not None and hasattr(self, "sort_items_by_cards_cb"):
+            self.sort_items_by_cards_cb.setChecked(bool(sort_by_cards))
+
+        ordered_notify = self.saved_settings.get("ordered_notify_item_change")
+        if ordered_notify is not None and hasattr(self, "ordered_notify_cb"):
+            self.ordered_notify_cb.setChecked(bool(ordered_notify))
+
+        ordered_ignore_subdecks = self.saved_settings.get("ordered_ignore_subdecks")
+        if ordered_ignore_subdecks is not None and hasattr(self, "ordered_ignore_subdecks_cb"):
+            self.ordered_ignore_subdecks_cb.setChecked(bool(ordered_ignore_subdecks))
+
+        # Ordre de priorité des matières
+        raw_priority = self.saved_settings.get("specialty_priority_order", [])
+        if isinstance(raw_priority, list):
+            seen_p = set()
+            clean_p: List[str] = []
+            for sp in raw_priority:
+                if isinstance(sp, str) and sp and sp not in seen_p:
+                    seen_p.add(sp)
+                    clean_p.append(sp)
+            self.specialty_priority_order = clean_p
+
     def load_data(self, curriculum_data: Optional[Dict[str, Any]] = None):
         """Charge l'analyse du curriculum EDN et construit l'arborescence."""
         try:
@@ -792,6 +970,7 @@ class FilteredDecksDialog(QDialog):
         self.tree_widget.setSortingEnabled(False)
         self.tree_widget.clear()
         self.specialty_items.clear()
+        self._specialty_base_labels.clear()
 
         threshold = float(self.threshold_spin.value())
         if curriculum_data is not None:
@@ -814,9 +993,13 @@ class FilteredDecksDialog(QDialog):
                 # Élément parent (Discipline)
                 parent = CurriculumTreeWidgetItem(self.tree_widget)
                 parent.is_specialty = True
-                parent.setFlags(parent.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                parent.setFlags(
+                    (parent.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsDragEnabled)
+                    & ~Qt.ItemFlag.ItemIsDropEnabled
+                )
                 parent.setCheckState(0, Qt.CheckState.Unchecked)
                 disp_label = "ECOS (Situations de Départ)" if sp == "ECOS" else sp
+                self._specialty_base_labels[sp] = disp_label
                 parent.setText(0, disp_label)
                 parent.setData(0, Qt.ItemDataRole.UserRole, sp)
                 parent.setText(1, f"{data['item_count']} SDD" if sp == "ECOS" else f"{data['item_count']} items")
@@ -838,7 +1021,11 @@ class FilteredDecksDialog(QDialog):
                     child.item_tag = it["tag"]
                     child.spec_cards = it["spec_cards"]
                     child.has_subtags = it.get("has_subtags", False)
-                    child.setFlags(child.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    child.setFlags(
+                        (child.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                        & ~Qt.ItemFlag.ItemIsDragEnabled
+                        & ~Qt.ItemFlag.ItemIsDropEnabled
+                    )
                     child.setCheckState(0, Qt.CheckState.Unchecked)
                     child.setText(0, it["label"])
                     if it.get("is_ecos_global"):
@@ -874,7 +1061,11 @@ class FilteredDecksDialog(QDialog):
                             sub_child.item_tag = it["tag"]
                             sub_child.subtag_data = sub
                             sub_child.spec_cards = sub["spec_cards"]
-                            sub_child.setFlags(sub_child.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                            sub_child.setFlags(
+                                (sub_child.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                                & ~Qt.ItemFlag.ItemIsDragEnabled
+                                & ~Qt.ItemFlag.ItemIsDropEnabled
+                            )
                             sub_child.setCheckState(0, Qt.CheckState.Unchecked)
                             sub_child.setText(0, sub["name"])
                             sub_child.setData(0, Qt.ItemDataRole.UserRole, (it["item_num"], sub["name"]))
@@ -929,6 +1120,7 @@ class FilteredDecksDialog(QDialog):
         self.update_selection_summary()
         self.update_active_decks_status()
         self.apply_filter()
+        self._sync_tree_priority_presentation()
 
     def _set_check_state_down(self, item: QTreeWidgetItem, state: Qt.CheckState):
         """Propage récursivement l'état des cases à cocher vers tous les descendants."""
@@ -1004,6 +1196,173 @@ class FilteredDecksDialog(QDialog):
     def on_filter_selected_toggled(self, checked: bool):
         """Active ou désactive l'affichage exclusif des éléments cochés."""
         self.apply_filter()
+        self._sync_tree_priority_presentation()
+
+    def on_toggle_tree_sort_clicked(self):
+        """Bascule le tri de l'arborescence entre le nombre de cartes décroissant et l'ordre numérique."""
+        if not hasattr(self, "_tree_sort_by_cards"):
+            self._tree_sort_by_cards = False
+        self._tree_sort_by_cards = not self._tree_sort_by_cards
+        if self.filter_only_selected_cb.isChecked():
+            col_idx = 2 if self._tree_sort_by_cards else 0
+            order = Qt.SortOrder.DescendingOrder if self._tree_sort_by_cards else Qt.SortOrder.AscendingOrder
+            for parent in self.specialty_items.values():
+                parent.sortChildren(col_idx, order)
+            if hasattr(self, "sort_tree_btn"):
+                self.sort_tree_btn.setText("Tri : Numéro" if self._tree_sort_by_cards else "Tri : Cartes ↓")
+        else:
+            if self._tree_sort_by_cards:
+                self.tree_widget.sortByColumn(2, Qt.SortOrder.DescendingOrder)
+                if hasattr(self, "sort_tree_btn"):
+                    self.sort_tree_btn.setText("Tri : Numéro")
+            else:
+                self.tree_widget.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+                if hasattr(self, "sort_tree_btn"):
+                    self.sort_tree_btn.setText("Tri : Cartes ↓")
+
+    def get_ordered_specialties(self) -> List[str]:
+        """Retourne toutes les spécialités chargées dans l'ordre de priorité courant."""
+        return sort_specialties_by_priority(
+            list(self.specialty_items.keys()),
+            self.specialty_priority_order
+        )
+
+    def _sync_tree_priority_presentation(self):
+        """Synchronise le mode priorité (barre d'outils, drag-and-drop, ordre top-level et numéros de rang)."""
+        in_priority_mode = self.filter_only_selected_cb.isChecked()
+        if hasattr(self, "priority_bar_widget"):
+            self.priority_bar_widget.setVisible(in_priority_mode)
+        if hasattr(self.tree_widget, "set_priority_mode"):
+            self.tree_widget.set_priority_mode(in_priority_mode)
+
+        current_item = self.tree_widget.currentItem()
+        self._updating_checks = True
+        try:
+            if in_priority_mode:
+                self.tree_widget.setSortingEnabled(False)
+                ordered_specs = self.get_ordered_specialties()
+                for target_idx, sp in enumerate(ordered_specs):
+                    parent = self.specialty_items.get(sp)
+                    if parent is None:
+                        continue
+                    cur_idx = self.tree_widget.indexOfTopLevelItem(parent)
+                    if cur_idx != target_idx and cur_idx >= 0:
+                        was_expanded = parent.isExpanded()
+                        was_hidden = parent.isHidden()
+                        taken = self.tree_widget.takeTopLevelItem(cur_idx)
+                        if taken is not None:
+                            self.tree_widget.insertTopLevelItem(target_idx, taken)
+                            taken.setExpanded(was_expanded)
+                            taken.setHidden(was_hidden)
+
+                sort_by_cards = getattr(self, "_tree_sort_by_cards", False)
+                child_col = 2 if sort_by_cards else 0
+                child_order = Qt.SortOrder.DescendingOrder if sort_by_cards else Qt.SortOrder.AscendingOrder
+                rank = 1
+                for i in range(self.tree_widget.topLevelItemCount()):
+                    item = self.tree_widget.topLevelItem(i)
+                    sp = item.data(0, Qt.ItemDataRole.UserRole)
+                    base_label = self._specialty_base_labels.get(sp, item.text(0))
+                    if not item.isHidden():
+                        item.setText(0, f"{rank}. {base_label}")
+                        rank += 1
+                    else:
+                        item.setText(0, base_label)
+                    item.sortChildren(child_col, child_order)
+            else:
+                for sp, parent in self.specialty_items.items():
+                    base_label = self._specialty_base_labels.get(sp)
+                    if base_label:
+                        parent.setText(0, base_label)
+                self.tree_widget.setSortingEnabled(True)
+                if getattr(self, "_tree_sort_by_cards", False):
+                    self.tree_widget.sortByColumn(2, Qt.SortOrder.DescendingOrder)
+                else:
+                    self.tree_widget.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        finally:
+            self._updating_checks = False
+
+        if current_item is not None and self.tree_widget.indexOfTopLevelItem(current_item) >= 0:
+            self.tree_widget.setCurrentItem(current_item)
+        self._update_priority_buttons_state()
+
+    def _get_current_specialty_item(self) -> Optional[CurriculumTreeWidgetItem]:
+        """Retourne l'élément top-level (spécialité) correspondant à la sélection courante."""
+        item = self.tree_widget.currentItem()
+        while item is not None and item.parent() is not None:
+            item = item.parent()
+        if item is not None and getattr(item, "is_specialty", False):
+            return item
+        return None
+
+    def _update_priority_buttons_state(self, *args):
+        """Active ou désactive les boutons Monter/Descendre selon la position de la matière sélectionnée."""
+        if not hasattr(self, "move_up_btn") or not hasattr(self, "move_down_btn"):
+            return
+        if not self.filter_only_selected_cb.isChecked():
+            self.move_up_btn.setEnabled(False)
+            self.move_down_btn.setEnabled(False)
+            return
+
+        visible_items = [
+            self.tree_widget.topLevelItem(i)
+            for i in range(self.tree_widget.topLevelItemCount())
+            if not self.tree_widget.topLevelItem(i).isHidden()
+        ]
+        curr_sp = self._get_current_specialty_item()
+        if curr_sp is None or curr_sp not in visible_items or len(visible_items) <= 1:
+            self.move_up_btn.setEnabled(False)
+            self.move_down_btn.setEnabled(False)
+            return
+
+        pos = visible_items.index(curr_sp)
+        self.move_up_btn.setEnabled(pos > 0)
+        self.move_down_btn.setEnabled(pos < len(visible_items) - 1)
+
+    def move_selected_specialty(self, delta: int):
+        """Déplace la matière sélectionnée vers le haut (delta < 0) ou vers le bas (delta > 0)."""
+        if not self.filter_only_selected_cb.isChecked():
+            return
+        curr_sp = self._get_current_specialty_item()
+        if curr_sp is None:
+            return
+
+        visible_specs = []
+        for i in range(self.tree_widget.topLevelItemCount()):
+            item = self.tree_widget.topLevelItem(i)
+            if not item.isHidden():
+                sp = item.data(0, Qt.ItemDataRole.UserRole)
+                if sp:
+                    visible_specs.append(sp)
+
+        curr_name = curr_sp.data(0, Qt.ItemDataRole.UserRole)
+        if curr_name not in visible_specs:
+            return
+
+        pos = visible_specs.index(curr_name)
+        new_pos = pos + delta
+        if new_pos < 0 or new_pos >= len(visible_specs):
+            return
+
+        visible_specs[pos], visible_specs[new_pos] = visible_specs[new_pos], visible_specs[pos]
+        current_full = self.get_ordered_specialties()
+        hidden_specs = [sp for sp in current_full if sp not in visible_specs]
+        self.specialty_priority_order = visible_specs + hidden_specs
+
+        self._sync_tree_priority_presentation()
+        self.tree_widget.setCurrentItem(curr_sp)
+        self.tree_widget.scrollToItem(curr_sp)
+        self._update_priority_buttons_state()
+
+    def on_tree_specialty_order_changed(self, new_order: List[str]):
+        """Met à jour l'ordre de priorité après un glisser-déposer dans l'arborescence."""
+        self.specialty_priority_order = [sp for sp in new_order if sp]
+        self._sync_tree_priority_presentation()
+
+    def on_reset_priority_order_clicked(self):
+        """Rétablit l'ordre de priorité par défaut (ECOS puis alphabétique)."""
+        self.specialty_priority_order = []
+        self._sync_tree_priority_presentation()
 
     def apply_filter(self):
         """Filtre l'arborescence selon la recherche textuelle et l'état de sélection."""
@@ -1070,6 +1429,23 @@ class FilteredDecksDialog(QDialog):
                 else:
                     parent.setHidden(True)
 
+        if only_selected:
+            self._updating_checks = True
+            try:
+                rank = 1
+                for i in range(self.tree_widget.topLevelItemCount()):
+                    item = self.tree_widget.topLevelItem(i)
+                    sp = item.data(0, Qt.ItemDataRole.UserRole)
+                    base_label = self._specialty_base_labels.get(sp, item.text(0))
+                    if not item.isHidden():
+                        item.setText(0, f"{rank}. {base_label}")
+                        rank += 1
+                    else:
+                        item.setText(0, base_label)
+            finally:
+                self._updating_checks = False
+            self._update_priority_buttons_state()
+
     def on_threshold_changed(self):
         """Réactualise l'analyse du curriculum lors d'un changement de seuil."""
         self.load_data()
@@ -1127,11 +1503,14 @@ class FilteredDecksDialog(QDialog):
             self.summary_label.setStyleSheet(f"color: {c['accent']}; font-weight: 600; font-size: 12px; padding: 2px 0;")
 
     def get_selected_data(self) -> Tuple[List[str], Dict[str, List[str]]]:
-        """Retourne la liste des spécialités cochées et le dictionnaire des items sélectionnés."""
+        """Retourne la liste des spécialités cochées (dans l'ordre de priorité) et le dictionnaire des items sélectionnés."""
         selected_specs = []
         selected_items = {}
 
-        for sp, parent in self.specialty_items.items():
+        for sp in self.get_ordered_specialties():
+            parent = self.specialty_items.get(sp)
+            if parent is None:
+                continue
             state = parent.checkState(0)
             if state in (Qt.CheckState.Checked, Qt.CheckState.PartiallyChecked):
                 selected_specs.append(sp)
@@ -1170,24 +1549,35 @@ class FilteredDecksDialog(QDialog):
                 fully_checked.append(sp)
 
         scope = "volet_matiere" if self.radio_scope_matiere.isChecked() else "item_complet"
-        card_filter = self.status_combo.currentData() or "due_and_new"
+        card_filter = self.status_combo.currentData() or "due_only"
         rank_filter = self.rank_combo.currentData() or "all"
         order_val = self.order_combo.currentData() or "inherit"
         resched = self.resched_checkbox.isChecked()
         filter_selected = self.filter_only_selected_cb.isChecked()
+        sort_by_cards = self.sort_items_by_cards_cb.isChecked() if hasattr(self, "sort_items_by_cards_cb") else False
+        ordered_notify = self.ordered_notify_cb.isChecked() if hasattr(self, "ordered_notify_cb") else True
+        ordered_ignore_subdecks = (
+            self.ordered_ignore_subdecks_cb.isChecked()
+            if hasattr(self, "ordered_ignore_subdecks_cb")
+            else True
+        )
         threshold = self.threshold_spin.value()
 
         return {
             "selected_specs": selected_specs,
             "selected_items": selected_items,
             "fully_checked_specs": fully_checked,
+            "specialty_priority_order": list(self.specialty_priority_order),
             "threshold": threshold,
             "scope": scope,
             "card_filter": card_filter,
             "rank_filter": rank_filter,
             "order": order_val,
             "resched": resched,
-            "filter_only_selected": filter_selected
+            "filter_only_selected": filter_selected,
+            "sort_items_by_cards": sort_by_cards,
+            "ordered_notify_item_change": ordered_notify,
+            "ordered_ignore_subdecks": ordered_ignore_subdecks,
         }
 
     def save_current_settings(self):
@@ -1221,7 +1611,7 @@ class FilteredDecksDialog(QDialog):
         curr = self.tree_widget.currentItem()
         if curr is not None and not getattr(curr, "is_specialty", True):
             text0 = curr.text(0) or ""
-            m_num = _re.search(r'\bItem\s+0*(\d+)\b', text0, _re.IGNORECASE)
+            m_num = _re.search(r'^(?:Item\s+)?0*(\d+)\b', text0.strip(), _re.IGNORECASE)
             if m_num:
                 initial_query = m_num.group(1)
             else:
@@ -1251,7 +1641,7 @@ class FilteredDecksDialog(QDialog):
             return
 
         scope = "volet_matiere" if self.radio_scope_matiere.isChecked() else "item_complet"
-        card_filter = self.status_combo.currentData() or "due_and_new"
+        card_filter = self.status_combo.currentData() or "due_only"
         rank_filter = self.rank_combo.currentData() or "all"
         resched = self.resched_checkbox.isChecked()
 
@@ -1264,7 +1654,8 @@ class FilteredDecksDialog(QDialog):
             "rank_filter": rank_filter,
             "order": order_val,
             "resched": resched,
-            "rebuild": True
+            "rebuild": True,
+            "specialty_priority_order": list(self.specialty_priority_order)
         }
 
         self.progress_bar.setVisible(True)
@@ -1309,7 +1700,7 @@ class FilteredDecksDialog(QDialog):
     def on_generate_ecos_clicked(self):
         """Génère spécifiquement le paquet filtré ECOS avec toutes les cartes EDN::SDD."""
         self.save_current_settings()
-        card_filter = self.status_combo.currentData() or "due_and_new"
+        card_filter = self.status_combo.currentData() or "due_only"
         rank_filter = self.rank_combo.currentData() or "all"
         order_val = self.order_combo.currentData() or "inherit"
         resched = self.resched_checkbox.isChecked()

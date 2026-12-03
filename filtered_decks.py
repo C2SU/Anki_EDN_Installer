@@ -6,6 +6,7 @@ Garantit l'étanchéité totale vis-à-vis d'AnkiCollab et la gestion rigoureuse
 import os
 import re
 import json
+import unicodedata
 from collections import defaultdict, Counter
 from typing import Dict, List, Optional, Tuple, Any, Callable
 
@@ -151,9 +152,9 @@ def clean_subtag_label(subtag: str) -> str:
 def clean_item_base_label(base_tag: str) -> Tuple[int, str]:
     """
     Extrait le numéro et génère le libellé propre de l'item de base (sans sous-tag).
-    Exemple : 'EDN::item-224-HTA' -> (224, 'Item 224 - HTA')
-    Exemple : 'EDN::item::224-HTA' -> (224, 'Item 224 - HTA')
-    Exemple : 'EDN::item-236-Troubles-conduction' -> (236, 'Item 236 - Troubles Conduction')
+    Exemple : 'EDN::item-224-HTA' -> (224, '224 - HTA')
+    Exemple : 'EDN::item::224-HTA' -> (224, '224 - HTA')
+    Exemple : 'EDN::item-236-Troubles-conduction' -> (236, '236 - Troubles Conduction')
     """
     tag = base_tag.strip()
     if tag.lower().startswith("edn::"):
@@ -167,8 +168,8 @@ def clean_item_base_label(base_tag: str) -> Tuple[int, str]:
             subparts = [p.strip() for p in rest.split("::") if p.strip()]
             formatted_parts = [format_medical_part(p) for p in subparts]
             formatted_rest = " - ".join(formatted_parts)
-            return item_num, f"Item {item_num:03d} - {formatted_rest}"
-        return item_num, f"Item {item_num:03d}"
+            return item_num, f"{item_num:03d} - {formatted_rest}"
+        return item_num, f"{item_num:03d}"
     
     subparts = [p.strip() for p in tag.split("::") if p.strip()]
     return 9999, " - ".join(format_medical_part(p) for p in subparts)
@@ -177,8 +178,8 @@ def clean_item_base_label(base_tag: str) -> Tuple[int, str]:
 def clean_item_label(item_tag: str) -> Tuple[int, str]:
     """
     Extrait le numéro et génère un libellé propre d'item en préservant les acronymes médicaux.
-    Exemple : 'EDN::item-224-HTA' -> (224, 'Item 224 - HTA')
-    Exemple : 'EDN::item-236-Troubles-conduction::BAV' -> (236, 'Item 236 - Troubles Conduction - BAV')
+    Exemple : 'EDN::item-224-HTA' -> (224, '224 - HTA')
+    Exemple : 'EDN::item-236-Troubles-conduction::BAV' -> (236, '236 - Troubles Conduction - BAV')
     Exemple : 'EDN::SDD::001-Constipation' -> (1, 'SDD 001 - Constipation')
     """
     base_tag, subtag = parse_item_tag(item_tag)
@@ -343,6 +344,38 @@ def map_edn_review_order_to_filtered_order(edn_conf: Optional[Dict[str, Any]]) -
         12: 7
     }
     return mapping.get(rev_order, 6)
+
+
+def resolve_filtered_order(order_opt: Any, col=None, edn_conf: Optional[Dict[str, Any]] = None) -> int:
+    """
+    Résout l'option d'ordre d'un paquet filtré en entier compatible Anki SearchTerm Order.
+    Gère 'ease_desc' (récupérabilité décroissante FSRS 9, ou intervalles décroissants 3 si FSRS inactif)
+    et sécurise les ordres FSRS (8/9) lorsque FSRS est désactivé.
+    """
+    fsrs_enabled = False
+    if col is not None:
+        try:
+            fsrs_enabled = bool(col.get_config("fsrs", False))
+        except Exception:
+            fsrs_enabled = False
+
+    if order_opt == "ease_desc":
+        return 9 if fsrs_enabled else 3
+
+    if order_opt == "inherit":
+        resolved = map_edn_review_order_to_filtered_order(edn_conf)
+    else:
+        try:
+            resolved = int(order_opt)
+        except (ValueError, TypeError):
+            resolved = 6
+
+    if not fsrs_enabled:
+        if resolved == 8:
+            return 2
+        if resolved == 9:
+            return 3
+    return resolved
 
 
 def sync_hierarchy_deck_options(root_name: str = ROOT_DECK_NAME, col=None) -> int:
@@ -609,13 +642,13 @@ def build_filtered_query(
     item_tag: str,
     specialty: Optional[str] = None,
     scope: str = "volet_matiere",
-    card_filter: str = "due_and_new",
+    card_filter: str = "due_only",
     rank_filter: str = "all",
     tag_query: Optional[str] = None
 ) -> str:
     """
     Construit la syntaxe exacte de la requête de recherche pour un paquet filtré.
-    Le statut par défaut est 'due_and_new' : (is:due or is:new).
+    Le statut par défaut est 'due_only' : is:due (révisions du jour uniquement).
     Si tag_query est fourni, il est injecté directement pour le ciblage des tags.
     """
     parts = [f'deck:"{edn_deck}"']
@@ -653,6 +686,92 @@ def build_filtered_query(
     return " ".join(parts)
 
 
+def sort_specialties_by_priority(
+    specialties: List[str],
+    priority_order: Optional[List[str]] = None
+) -> List[str]:
+    """
+    Déduplique et ordonne une liste de spécialités selon `priority_order`.
+    Les matières présentes dans `priority_order` passent en premier dans leur ordre exact,
+    suivies des matières restantes ('ECOS' en premier si présente, puis ordre alphabétique).
+    """
+    seen = set()
+    unique_specs: List[str] = []
+    for sp in specialties:
+        if sp and sp not in seen:
+            seen.add(sp)
+            unique_specs.append(sp)
+
+    if not priority_order:
+        return (["ECOS"] if "ECOS" in seen else []) + sorted(sp for sp in unique_specs if sp != "ECOS")
+
+    norm_to_actual: Dict[str, str] = {normalize_tag_key(sp): sp for sp in unique_specs}
+    ordered: List[str] = []
+    placed = set()
+
+    for p in priority_order:
+        if not p:
+            continue
+        actual = p if p in seen else norm_to_actual.get(normalize_tag_key(p))
+        if actual and actual not in placed:
+            ordered.append(actual)
+            placed.add(actual)
+
+    remaining = [sp for sp in unique_specs if sp not in placed]
+    if "ECOS" in remaining:
+        ordered.append("ECOS")
+        remaining = [sp for sp in remaining if sp != "ECOS"]
+    ordered.extend(sorted(remaining))
+    return ordered
+
+
+def sort_filtered_deck_ids_by_priority(
+    col,
+    deck_ids: List[int],
+    root_name: str = ROOT_DECK_NAME,
+    priority_order: Optional[List[str]] = None
+) -> List[int]:
+    """
+    Trie une liste d'identifiants de paquets filtrés selon l'ordre de priorité des matières.
+    Si `priority_order` est None, charge `specialty_priority_order` depuis les réglages sauvegardés.
+    """
+    if not col or not deck_ids:
+        return list(deck_ids)
+
+    if priority_order is None:
+        try:
+            priority_order = load_filtered_decks_settings().get("specialty_priority_order", [])
+        except Exception:
+            priority_order = []
+
+    priority_index: Dict[str, int] = {}
+    if isinstance(priority_order, list):
+        for idx, sp in enumerate(priority_order):
+            if sp:
+                key = normalize_tag_key(str(sp))
+                if key not in priority_index:
+                    priority_index[key] = idx
+
+    prefix = root_name.lower() + "::"
+
+    def _sort_key(did: int):
+        deck = col.decks.get(did, default=False)
+        name = deck.get("name", "") if deck else ""
+        if name.lower().startswith(prefix):
+            rel = name[len(root_name) + 2:]
+        else:
+            rel = name
+        parts = rel.split("::", 1)
+        sp = parts[0]
+        remainder = parts[1] if len(parts) > 1 else ""
+        sp_key = normalize_tag_key(sp)
+        if sp_key in priority_index:
+            return (0, priority_index[sp_key], remainder.lower(), did)
+        return (1, 0 if sp == "ECOS" else 1, sp.lower(), remainder.lower(), did)
+
+    return sorted(deck_ids, key=_sort_key)
+
+
 def generate_filtered_hierarchy(
     selected_specialties: List[str],
     curriculum_data: Dict[str, Any],
@@ -679,7 +798,7 @@ def generate_filtered_hierarchy(
     opts = options or {}
     root_name = opts.get("root_name", ROOT_DECK_NAME)
     scope = opts.get("scope", "volet_matiere")  # 'volet_matiere' ou 'item_complet'
-    card_filter = opts.get("card_filter", "due_and_new")  # 'due_and_new' par défaut
+    card_filter = opts.get("card_filter", "due_only")  # 'due_only' par défaut
     rank_filter = opts.get("rank_filter", "all")
     resched = opts.get("resched", True)
     rebuild = opts.get("rebuild", True)
@@ -689,20 +808,32 @@ def generate_filtered_hierarchy(
     edn_deck_dict, edn_conf_id, edn_conf = get_edn_deck_and_config(col)
     specialties_dict = curriculum_data.get("specialties", {})
 
+    priority_order = opts.get("specialty_priority_order")
+    if isinstance(priority_order, list) and priority_order:
+        selected_specialties = sort_specialties_by_priority(selected_specialties, priority_order)
+
     # Résolution de l'ordre de révision (hérité du deck EDN principal si 'inherit')
     order_opt = opts.get("order", "inherit")
-    if order_opt == "inherit":
-        resolved_order = map_edn_review_order_to_filtered_order(edn_conf)
-    else:
-        try:
-            resolved_order = int(order_opt)
-        except (ValueError, TypeError):
-            resolved_order = 6
+    resolved_order = resolve_filtered_order(order_opt, col=col, edn_conf=edn_conf)
 
     created_decks = 0
     rebuilt_cards = 0
 
     try:
+        # 0. Si rebuild=True, vider au préalable les paquets filtrés existants des matières sélectionnées
+        # pour permettre la réattribution des cartes multi-taggées selon le nouvel ordre de priorité
+        if rebuild and selected_specialties:
+            selected_prefixes = [f"{root_name}::{sp}".lower() for sp in selected_specialties]
+            for d in col.decks.all():
+                if not d.get("dyn", False):
+                    continue
+                d_name_lower = d.get("name", "").lower()
+                if any(d_name_lower == p or d_name_lower.startswith(p + "::") for p in selected_prefixes):
+                    try:
+                        col.sched.empty_filtered_deck(d["id"])
+                    except Exception as e:
+                        log_error(f"Erreur vidage préalable paquet filtré {d['id']}: {e}")
+
         # 1. Création sécurisée du paquet racine normal conteneur (dyn: 0)
         col.decks.add_normal_deck_with_name(root_name)
         root_did = col.decks.id_for_name(root_name)
@@ -965,7 +1096,7 @@ def generate_ecos_deck(
 
     opts = options or {}
     root_name = opts.get("root_name", ROOT_DECK_NAME)
-    card_filter = opts.get("card_filter", "due_and_new")
+    card_filter = opts.get("card_filter", "due_only")
     rank_filter = opts.get("rank_filter", "all")
     resched = opts.get("resched", True)
     rebuild = opts.get("rebuild", True)
@@ -975,13 +1106,7 @@ def generate_ecos_deck(
     edn_deck_dict, edn_conf_id, edn_conf = get_edn_deck_and_config(col)
 
     order_opt = opts.get("order", "inherit")
-    if order_opt == "inherit":
-        resolved_order = map_edn_review_order_to_filtered_order(edn_conf)
-    else:
-        try:
-            resolved_order = int(order_opt)
-        except (ValueError, TypeError):
-            resolved_order = 6
+    resolved_order = resolve_filtered_order(order_opt, col=col, edn_conf=edn_conf)
 
     try:
         # Création du conteneur racine si nécessaire
@@ -1091,6 +1216,282 @@ def get_active_edn_filtered_deck_ids(root_name: str = ROOT_DECK_NAME, col=None) 
     return [int(did) for did in filtered_dids if did in active_ids]
 
 
+def get_deck_due_counts_map(col=None) -> Dict[int, int]:
+    """
+    Parcourt l'arbre des paquets dus (deck_due_tree) et retourne
+    {deck_id: new_count + learn_count + review_count} pour chaque paquet.
+    """
+    if col is None:
+        return {}
+    counts: Dict[int, int] = {}
+    try:
+        tree = col.sched.deck_due_tree()
+    except Exception:
+        return counts
+
+    def _walk(node):
+        did = getattr(node, "deck_id", 0)
+        if did:
+            total = (
+                int(getattr(node, "new_count", 0))
+                + int(getattr(node, "learn_count", 0))
+                + int(getattr(node, "review_count", 0))
+            )
+            counts[int(did)] = total
+        for ch in getattr(node, "children", []):
+            _walk(ch)
+
+    _walk(tree)
+    return counts
+
+
+def _is_generalites_label(label: str) -> bool:
+    """Retourne True si le libellé correspond à 'Généralités' (insensible à la casse/accents)."""
+    if not label:
+        return False
+    normalized = unicodedata.normalize("NFKD", str(label).strip())
+    ascii_text = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    return ascii_text.lower() == "generalites"
+
+
+def _group_and_sort_item_leaves(
+    leaves: List[Dict[str, Any]],
+    sort_by_cards: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    Regroupe les paquets filtrés feuilles par item parent (quantifié sur la somme de ses cartes),
+    trie les items par total de cartes décroissant ou par numéro/nom,
+    et trie les sous-items au sein de chaque item en plaçant toujours 'Généralités' en premier.
+    """
+    if not leaves:
+        return []
+
+    groups_map: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for entry in leaves:
+        item_key = f"{entry['subject_short']}::{entry['item_label']}"
+        groups_map[item_key].append(entry)
+
+    groups: List[Dict[str, Any]] = []
+    for item_key, group_entries in groups_map.items():
+        if sort_by_cards:
+            group_entries.sort(
+                key=lambda e: (
+                    0 if _is_generalites_label(e.get("sub_label", "")) else 1,
+                    -e["count"],
+                    e.get("sub_label", "").lower(),
+                )
+            )
+        else:
+            group_entries.sort(
+                key=lambda e: (
+                    0 if _is_generalites_label(e.get("sub_label", "")) else 1,
+                    e.get("sub_label", "").lower(),
+                )
+            )
+        item_total_cards = sum(e["count"] for e in group_entries)
+        groups.append({
+            "item_key": item_key,
+            "item_label": group_entries[0]["item_label"],
+            "subject_short": group_entries[0]["subject_short"],
+            "item_total_cards": item_total_cards,
+            "entries": group_entries,
+        })
+
+    if sort_by_cards:
+        groups.sort(
+            key=lambda g: (
+                -g["item_total_cards"],
+                g["item_label"].lower(),
+                g["subject_short"].lower(),
+            )
+        )
+    else:
+        groups.sort(
+            key=lambda g: (
+                g["item_label"].lower(),
+                g["subject_short"].lower(),
+            )
+        )
+
+    total_items = len(groups)
+    ordered: List[Dict[str, Any]] = []
+    for item_idx, grp in enumerate(groups, start=1):
+        sub_total = len(grp["entries"])
+        for sub_idx, entry in enumerate(grp["entries"], start=1):
+            enriched = dict(entry)
+            enriched["item_key"] = grp["item_key"]
+            enriched["item_total_cards"] = grp["item_total_cards"]
+            enriched["item_index"] = item_idx
+            enriched["item_total_count"] = total_items
+            enriched["sub_index"] = sub_idx
+            enriched["sub_total"] = sub_total
+            ordered.append(enriched)
+
+    return ordered
+
+
+def get_subject_ordered_leaf_decks(
+    col,
+    subject_deck_name: str,
+    sort_by_cards: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    Retourne la liste des sous-paquets filtrés non vides appartenant à une matière EDN,
+    quantifiés par item (somme des sous-items) et triés avec 'Généralités' en premier au sein de chaque item.
+    """
+    if col is None or not subject_deck_name:
+        return []
+
+    prefix = subject_deck_name.lower() + "::"
+    counts_map = get_deck_due_counts_map(col)
+    leaves: List[Dict[str, Any]] = []
+
+    for d in col.decks.all():
+        if not d.get("dyn", False):
+            continue
+        name = d.get("name", "")
+        if not name.lower().startswith(prefix):
+            continue
+        did = int(d["id"])
+        cnt = counts_map.get(did, 0)
+        if cnt <= 0:
+            continue
+        short_raw = name[len(subject_deck_name) + 2:]
+        parts = short_raw.split("::")
+        short_label = short_raw.replace("::", " — ")
+        item_label = parts[0]
+        sub_label = " — ".join(parts[1:]) if len(parts) > 1 else ""
+        subject_short = subject_deck_name.split("::")[-1]
+        leaves.append({
+            "did": did,
+            "name": name,
+            "subject_short": subject_short,
+            "short_label": short_label,
+            "item_label": item_label,
+            "sub_label": sub_label,
+            "count": cnt,
+        })
+
+    return _group_and_sort_item_leaves(leaves, sort_by_cards=sort_by_cards)
+
+
+def get_root_ordered_leaf_decks(
+    col,
+    root_name: str = ROOT_DECK_NAME,
+    sort_by_cards: bool = False,
+    ignore_subdecks: bool = True,
+) -> List[Dict[str, Any]]:
+    """
+    Retourne la liste des sous-paquets filtrés non vides sous la racine EDN.
+    - Si `ignore_subdecks` est True (défaut) : enchaîne item par item toutes matières confondues.
+    - Si `ignore_subdecks` est False : groupe par matière puis par item en leur sein.
+    Dans les deux modes, chaque item est quantifié sur l'ensemble de ses sous-items et trié
+    en plaçant toujours 'Généralités' en premier.
+    """
+    if col is None or not root_name:
+        return []
+
+    prefix = root_name.lower() + "::"
+    counts_map = get_deck_due_counts_map(col)
+    leaves: List[Dict[str, Any]] = []
+    by_subject: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+
+    for d in col.decks.all():
+        if not d.get("dyn", False):
+            continue
+        name = d.get("name", "")
+        if not name.lower().startswith(prefix):
+            continue
+        did = int(d["id"])
+        cnt = counts_map.get(did, 0)
+        if cnt <= 0:
+            continue
+
+        rel = name[len(root_name) + 2:]
+        parts = rel.split("::")
+        subject_short = parts[0]
+        short_raw = "::".join(parts[1:]) if len(parts) > 1 else parts[0]
+        short_label = short_raw.replace("::", " — ")
+        item_label = parts[1] if len(parts) > 1 else parts[0]
+        sub_label = " — ".join(parts[2:]) if len(parts) > 2 else ""
+
+        entry = {
+            "did": did,
+            "name": name,
+            "subject_short": subject_short,
+            "short_label": short_label,
+            "item_label": item_label,
+            "sub_label": sub_label,
+            "count": cnt,
+        }
+        leaves.append(entry)
+        by_subject[subject_short].append(entry)
+
+    if not leaves:
+        return []
+
+    if ignore_subdecks:
+        return _group_and_sort_item_leaves(leaves, sort_by_cards=sort_by_cards)
+
+    subject_entries = []
+    for subj, subj_leaves in by_subject.items():
+        grouped_items = _group_and_sort_item_leaves(subj_leaves, sort_by_cards=sort_by_cards)
+        subject_total = sum(e["count"] for e in grouped_items)
+        subject_entries.append((subj, subject_total, grouped_items))
+
+    if sort_by_cards:
+        subject_entries.sort(key=lambda t: (-t[1], t[0].lower()))
+    else:
+        subject_entries.sort(key=lambda t: (t[0].lower(),))
+
+    ordered_leaves: List[Dict[str, Any]] = []
+    seen_item_keys: List[str] = []
+    item_key_to_index: Dict[str, int] = {}
+    for _, _, items in subject_entries:
+        for entry in items:
+            ikey = entry["item_key"]
+            if ikey not in item_key_to_index:
+                seen_item_keys.append(ikey)
+                item_key_to_index[ikey] = len(seen_item_keys)
+            ordered_leaves.append(entry)
+
+    total_items = len(seen_item_keys)
+    for entry in ordered_leaves:
+        entry["item_index"] = item_key_to_index[entry["item_key"]]
+        entry["item_total_count"] = total_items
+
+    return ordered_leaves
+
+
+def prepare_ordered_subject_decks(col, leaf_dids: List[int]) -> int:
+    """
+    Configure chaque sous-paquet filtré d'item sur l'ordre 'facilité décroissante'
+    (FSRS retrievability descending ou intervalles décroissants) et le reconstruit si besoin.
+    """
+    if col is None or not leaf_dids:
+        return 0
+
+    ease_order = resolve_filtered_order("ease_desc", col=col)
+    updated = 0
+    for did in leaf_dids:
+        try:
+            deck = col.decks.get(did, default=False)
+            if not deck or not deck.get("dyn", False):
+                continue
+            terms = deck.get("terms", [])
+            if not terms or not terms[0]:
+                continue
+            if len(terms[0]) >= 3 and terms[0][2] != ease_order:
+                terms[0][2] = ease_order
+                deck["terms"] = terms
+                col.decks.save(deck)
+                col.sched.rebuild_filtered_deck(did)
+                updated += 1
+        except Exception as e:
+            log_error(f"Erreur préparation ordre facilité décroissante paquet {did}: {e}")
+    return updated
+
+
 def empty_all_edn_filtered_decks(root_name: str = ROOT_DECK_NAME, col=None) -> int:
     """
     Vide tous les paquets filtrés sous ROOT_DECK_NAME.
@@ -1125,10 +1526,11 @@ def rebuild_all_edn_filtered_decks(
     root_name: str = ROOT_DECK_NAME,
     col=None,
     progress_callback: Optional[Callable[[int, int, int], None]] = None,
-    deck_ids: Optional[List[int]] = None
+    deck_ids: Optional[List[int]] = None,
+    priority_order: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
-    Reconstruit les paquets filtrés sous ROOT_DECK_NAME.
+    Reconstruit les paquets filtrés sous ROOT_DECK_NAME selon l'ordre de priorité des matières.
     Si deck_ids est fourni, reconstruit uniquement ces paquets spécifiques.
     """
     if col is None:
@@ -1144,6 +1546,19 @@ def rebuild_all_edn_filtered_decks(
         filtered_dids = list(deck_ids)
     else:
         filtered_dids = get_edn_filtered_deck_ids(root_name, col)
+
+    filtered_dids = sort_filtered_deck_ids_by_priority(
+        col, filtered_dids, root_name=root_name, priority_order=priority_order
+    )
+
+    # Vider préalablement les paquets ciblés pour garantir la réattribution selon la priorité
+    for did in filtered_dids:
+        try:
+            deck = col.decks.get(did, default=False)
+            if deck and deck.get("dyn", False):
+                col.sched.empty_filtered_deck(did)
+        except Exception as e:
+            log_error(f"Erreur vidage préalable paquet {did}: {e}")
 
     rebuilt_count = 0
     total_cards = 0
@@ -1208,14 +1623,18 @@ CONFIG_KEY = "filtered_decks_settings"
 DEFAULT_FILTERED_DECKS_SETTINGS: Dict[str, Any] = {
     "threshold": 40,
     "scope": "volet_matiere",
-    "card_filter": "due_and_new",
+    "card_filter": "due_only",
     "rank_filter": "all",
     "order": "inherit",
     "resched": True,
     "filter_only_selected": False,
+    "sort_items_by_cards": False,
+    "ordered_notify_item_change": True,
+    "ordered_ignore_subdecks": True,
     "selected_specs": [],
     "selected_items": {},
-    "fully_checked_specs": []
+    "fully_checked_specs": [],
+    "specialty_priority_order": []
 }
 
 

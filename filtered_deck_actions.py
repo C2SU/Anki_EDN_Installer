@@ -4,18 +4,33 @@ Ajoute un bandeau sobre directement dans la page d'aperçu (Overview) du paquet 
 - 'Voir dans l'explorateur' (affiche toutes les cartes de l'item / volet)
 - 'Dé-suspendre rangs A' (dé-suspend uniquement les cartes de rang A et régénère)
 - 'Dé-suspendre tout' (dé-suspend toutes les cartes de l'item et régénère)
+- 'Scaffolder + Learn Now' (trie et passe en apprentissage immédiat les nouvelles cartes actives)
+Et dans la page d'aperçu d'une matière :
+- 'Révision ordonnée (item par item, facilité décroissante)' + option de notification non native
+- Tri des items sur l'écran principal d'Anki (du plus rempli au plus vide)
 """
 
 import re
 import html
-from typing import Optional, Tuple, List, Any
+from typing import Optional, Tuple, List, Any, Dict
 
 from aqt import mw, gui_hooks
-from aqt.utils import tooltip, showWarning
+from aqt.utils import tooltip, askUser
 from aqt.overview import Overview, OverviewContent
 
 from .logger import log, log_error
-from .filtered_decks import ROOT_DECK_NAME
+from .filtered_decks import (
+    ROOT_DECK_NAME,
+    load_filtered_decks_settings,
+    save_filtered_decks_settings,
+    get_edn_filtered_deck_ids,
+    get_subject_ordered_leaf_decks,
+    get_root_ordered_leaf_decks,
+    delete_all_edn_filtered_decks,
+    empty_all_edn_filtered_decks,
+    rebuild_all_edn_filtered_decks,
+    _is_generalites_label,
+)
 
 
 def is_edn_filtered_deck(deck: Optional[dict]) -> bool:
@@ -24,6 +39,23 @@ def is_edn_filtered_deck(deck: Optional[dict]) -> bool:
         return False
     name = deck.get("name", "")
     return name.startswith(ROOT_DECK_NAME) or ("EDN - Paquets Filtrés" in name)
+
+
+def is_edn_root_filtered_deck(deck: Optional[dict]) -> bool:
+    """Vérifie si un paquet est le conteneur racine 'EDN - Paquets Filtrés'."""
+    if not deck or deck.get("dyn", False):
+        return False
+    return deck.get("name", "").strip().lower() == ROOT_DECK_NAME.lower()
+
+
+def is_edn_subject_deck(deck: Optional[dict]) -> bool:
+    """Vérifie si un paquet est un conteneur de matière directe sous 'EDN - Paquets Filtrés'."""
+    if not deck or deck.get("dyn", False):
+        return False
+    name = deck.get("name", "")
+    if not name.startswith(f"{ROOT_DECK_NAME}::"):
+        return False
+    return name.count("::") == 1
 
 
 def extract_action_queries(deck: dict) -> Optional[Tuple[str, str, str]]:
@@ -77,19 +109,43 @@ def get_suspended_counts(col, query_rank_a_suspended: str, query_all_suspended: 
         return (0, 0)
 
 
-def render_action_panel(count_a: int, count_all: int) -> str:
-    """Génère l'encart HTML/CSS sobre des actions rapides EDN (conforme kill-ai-slop)."""
-    disabled_a = 'disabled="disabled"' if count_a == 0 else ""
-    disabled_all = 'disabled="disabled"' if count_all == 0 else ""
+def get_new_active_cids(col, clean_base: str, did: int) -> List[int]:
+    """
+    Retourne les identifiants des cartes nouvelles actives (type=0, queue=0)
+    correspondant à l'item (qu'elles soient déjà dans le paquet filtré ou dans le paquet EDN).
+    """
+    if not col:
+        return []
+    candidate_ids = set()
+    try:
+        if clean_base:
+            candidate_ids.update(col.find_cards(f"{clean_base} is:new -is:suspended"))
+    except Exception as e:
+        log_error(f"Erreur recherche nouvelles cartes actives: {e}")
+    try:
+        if did:
+            candidate_ids.update(
+                col.db.list("SELECT id FROM cards WHERE did = ? AND type = 0 AND queue = 0", int(did))
+            )
+    except Exception as e:
+        log_error(f"Erreur SQL nouvelles cartes paquet {did}: {e}")
 
-    title_a = "Aucune carte de rang A suspendue restante" if count_a == 0 else f"Dé-suspendre les {count_a} carte(s) de rang A"
-    title_all = "Aucune carte suspendue restante" if count_all == 0 else f"Dé-suspendre les {count_all} carte(s) suspendue(s)"
+    if not candidate_ids:
+        return []
 
-    return f"""
+    placeholders = ",".join(str(int(c)) for c in sorted(candidate_ids))
+    return col.db.list(
+        f"SELECT id FROM cards WHERE id IN ({placeholders}) AND type = 0 AND queue = 0 ORDER BY due ASC, id ASC"
+    )
+
+
+def _shared_card_styles() -> str:
+    """Feuille de style CSS partagée pour les encarts d'actions rapides Overview."""
+    return """
 <style>
-.edn-actions-card {{
+.edn-actions-card {
   margin: 22px auto 12px auto;
-  max-width: 540px;
+  max-width: 640px;
   padding: 14px 18px;
   background-color: var(--canvas-elevated, #fcfcfc);
   border: 1px solid var(--border-subtle, #e0e0e0);
@@ -97,22 +153,22 @@ def render_action_panel(count_a: int, count_all: int) -> str:
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
   text-align: center;
   font-family: inherit;
-}}
-.edn-actions-title {{
+}
+.edn-actions-title {
   font-size: 11px;
   font-weight: 700;
   color: var(--fg-subtle, #737373);
   text-transform: uppercase;
   letter-spacing: 0.6px;
   margin-bottom: 10px;
-}}
-.edn-actions-group {{
+}
+.edn-actions-group {
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
   gap: 8px;
-}}
-.edn-btn {{
+}
+.edn-btn {
   padding: 6px 12px;
   font-size: 13px;
   font-family: inherit;
@@ -126,46 +182,218 @@ def render_action_panel(count_a: int, count_all: int) -> str:
   align-items: center;
   gap: 6px;
   user-select: none;
-}}
-.edn-btn:hover:not(:disabled) {{
+}
+.edn-btn:hover:not(:disabled) {
   background-color: var(--canvas, #f5f5f5);
   border-color: var(--button-hover-border, #999999);
-}}
-.edn-btn:active:not(:disabled) {{
+}
+.edn-btn:active:not(:disabled) {
   transform: translateY(1px);
-}}
-.edn-btn:disabled {{
+}
+.edn-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
   border-color: var(--border-subtle, #e4e4e4);
   background-color: var(--button-disabled, rgba(214, 214, 214, 0.5));
   color: var(--fg-disabled, #858585);
-}}
-.edn-badge {{
+}
+.edn-btn-primary {
+  border-color: var(--button-primary-bg, #0969da);
+  font-weight: 600;
+}
+.edn-resume-row {
+  margin-bottom: 10px;
+}
+.edn-badge {
   font-size: 11px;
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 10px;
   background-color: var(--canvas-inset, #f0f0f0);
   color: var(--fg-subtle, #737373);
-}}
-.edn-finished-notice {{
+}
+.edn-actions-option {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--fg-subtle, #737373);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.edn-finished-notice {
   margin: 16px auto 6px auto;
   font-size: 13px;
   color: var(--fg-subtle, #737373);
   font-style: italic;
   text-align: center;
-}}
+}
 </style>
+"""
+
+
+def render_action_panel(
+    count_a: int,
+    count_all: int,
+    count_new: int = 0,
+    resume_info: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Génère l'encart HTML/CSS sobre des actions rapides EDN (conforme kill-ai-slop)."""
+    disabled_a = 'disabled="disabled"' if count_a == 0 else ""
+    disabled_all = 'disabled="disabled"' if count_all == 0 else ""
+    disabled_scaff = 'disabled="disabled"' if count_new == 0 else ""
+
+    title_a = "Aucune carte de rang A suspendue restante" if count_a == 0 else f"Dé-suspendre les {count_a} carte(s) de rang A"
+    title_all = "Aucune carte suspendue restante" if count_all == 0 else f"Dé-suspendre les {count_all} carte(s) suspendue(s)"
+    title_scaff = (
+        "Aucune carte nouvelle active à trier"
+        if count_new == 0
+        else f"Trier intelligemment les {count_new} nouvelle(s) carte(s) active(s) et les placer en Learn Now"
+    )
+
+    resume_html = ""
+    if resume_info:
+        r_label = html.escape(str(resume_info.get("label", "EDN")))
+        r_idx = int(resume_info.get("index", 1))
+        r_tot = int(resume_info.get("total", 1))
+        skip_subject_btn = ""
+        if resume_info.get("has_other_subjects"):
+            skip_subject_btn = (
+                '<button type="button" class="edn-btn" '
+                'onclick="pycmd(\'edn_action:ordered_skip_subject\')" '
+                'title="Passer toute la matière courante en révision ordonnée">'
+                'Passer la matière</button>'
+            )
+        resume_html = (
+            f'<div class="edn-resume-row" style="display:flex; justify-content:center; flex-wrap:wrap; gap:8px;">'
+            f'<button type="button" class="edn-btn edn-btn-primary" '
+            f'onclick="pycmd(\'edn_action:resume_ordered_session\')" '
+            f'title="Reprendre l\'enchaînement automatique des paquets filtrés">'
+            f'Reprendre l\'enchaînement ({r_label}) '
+            f'<span class="edn-badge">{r_idx} / {r_tot}</span>'
+            f'</button>'
+            f'<button type="button" class="edn-btn" '
+            f'onclick="pycmd(\'edn_action:ordered_skip_item\')" '
+            f'title="Passer tout l\'item courant en révision ordonnée">'
+            f'Passer l\'item</button>'
+            f'{skip_subject_btn}'
+            f'</div>'
+        )
+
+    return _shared_card_styles() + f"""
 <div class="edn-actions-card">
   <div class="edn-actions-title">Actions rapides EDN</div>
+  {resume_html}
   <div class="edn-actions-group">
     <button type="button" class="edn-btn" onclick="pycmd('edn_action:browse')" title="Ouvrir toutes les cartes de cet item dans l'explorateur">Voir dans l'explorateur</button>
     <button type="button" class="edn-btn" onclick="pycmd('edn_action:unsuspend_a')" {disabled_a} title="{title_a}">Dé-suspendre rangs A <span class="edn-badge">({count_a})</span></button>
     <button type="button" class="edn-btn" onclick="pycmd('edn_action:unsuspend_all')" {disabled_all} title="{title_all}">Dé-suspendre tout <span class="edn-badge">({count_all})</span></button>
+    <button type="button" class="edn-btn" onclick="pycmd('edn_action:scaffold_learn_now')" {disabled_scaff} title="{title_scaff}">Tri intelligent + Learn Now <span class="edn-badge">({count_new})</span></button>
   </div>
 </div>
 """
+
+
+def _render_ordered_action_panel(
+    panel_title: str,
+    start_action: str,
+    start_label: str,
+    start_title: str,
+    badge_text: str,
+    total_cards: int,
+    notify_enabled: bool,
+    sort_by_cards: bool,
+    ignore_subdecks: Optional[bool] = None,
+) -> str:
+    """Génère l'encart d'actions rapides pour un conteneur EDN (racine ou matière)."""
+    disabled_start = 'disabled="disabled"' if total_cards == 0 else ""
+    checked_attr = 'checked="checked"' if notify_enabled else ""
+    sort_label = "Tri : Cartes ↓" if sort_by_cards else "Tri : Numéro"
+
+    ignore_subdecks_html = ""
+    if ignore_subdecks is not None:
+        ignore_checked_attr = 'checked="checked"' if ignore_subdecks else ""
+        ignore_subdecks_html = f"""
+    <label class="edn-actions-option" title="Enchaîne directement item par item sans regrouper par matière (au sein de chaque item : Généralités puis sous-items)">
+      <input type="checkbox" {ignore_checked_attr} onchange="pycmd('edn_action:toggle_ordered_ignore_subdecks')" />
+      Toutes matières confondues (item par item)
+    </label>"""
+
+    return _shared_card_styles() + f"""
+<div class="edn-actions-card">
+  <div class="edn-actions-title">{panel_title}</div>
+  <div class="edn-actions-group">
+    <button type="button" class="edn-btn" onclick="pycmd('{start_action}')" {disabled_start} title="{start_title}">{start_label} <span class="edn-badge">{badge_text}</span></button>
+    <button type="button" class="edn-btn" onclick="pycmd('edn_action:toggle_sort_items')" title="Basculer l'ordre des matières et items (du plus rempli au plus vide ou par numéro)">{sort_label}</button>
+  </div>
+  <div style="display:flex; justify-content:center; flex-wrap:wrap; gap:14px;">
+    <label class="edn-actions-option">
+      <input type="checkbox" {checked_attr} onchange="pycmd('edn_action:toggle_ordered_notify')" />
+      Notifier au changement d'item (bandeau intégré)
+    </label>{ignore_subdecks_html}
+  </div>
+</div>
+"""
+
+
+def render_subject_action_panel(
+    active_items_count: int,
+    total_cards: int,
+    notify_enabled: bool,
+    sort_by_cards: bool,
+) -> str:
+    """Génère l'encart d'actions rapides pour un paquet conteneur de matière EDN."""
+    title_start = (
+        "Aucune carte à réviser dans cette matière"
+        if total_cards == 0
+        else f"Réviser les {active_items_count} item(s) ({total_cards} carte(s)) en facilité décroissante sans retour au menu"
+    )
+    return _render_ordered_action_panel(
+        panel_title="Actions rapides EDN — Matière",
+        start_action="edn_action:start_ordered_subject",
+        start_label="Révision ordonnée (item par item, facilité ↓)",
+        start_title=title_start,
+        badge_text=f"({active_items_count} • {total_cards})",
+        total_cards=total_cards,
+        notify_enabled=notify_enabled,
+        sort_by_cards=sort_by_cards,
+    )
+
+
+def render_root_action_panel(
+    active_subjects_count: int,
+    active_items_count: int,
+    total_cards: int,
+    notify_enabled: bool,
+    sort_by_cards: bool,
+    ignore_subdecks: bool = True,
+) -> str:
+    """Génère l'encart d'actions rapides pour le paquet racine 'EDN - Paquets Filtrés'."""
+    title_start = (
+        "Aucune carte à réviser dans EDN - Paquets Filtrés"
+        if total_cards == 0
+        else (
+            f"Réviser les {active_subjects_count} matière(s) ({active_items_count} item(s), "
+            f"{total_cards} carte(s)) en facilité décroissante sans retour au menu"
+        )
+    )
+    start_label = (
+        "Révision ordonnée (item par item, facilité ↓)"
+        if ignore_subdecks
+        else "Révision ordonnée (matières > items, facilité ↓)"
+    )
+    return _render_ordered_action_panel(
+        panel_title="Actions rapides EDN — Toutes matières",
+        start_action="edn_action:start_ordered_root",
+        start_label=start_label,
+        start_title=title_start,
+        badge_text=f"({active_subjects_count} mat. • {active_items_count} • {total_cards})",
+        total_cards=total_cards,
+        notify_enabled=notify_enabled,
+        sort_by_cards=sort_by_cards,
+        ignore_subdecks=ignore_subdecks,
+    )
 
 
 def execute_unsuspend_and_rebuild_sync(col, did: int, cids: List[int]) -> int:
@@ -175,6 +403,28 @@ def execute_unsuspend_and_rebuild_sync(col, did: int, cids: List[int]) -> int:
     col.sched.unsuspend_cards(cids)
     res = col.sched.rebuild_filtered_deck(did)
     return getattr(res, "count", 0)
+
+
+def execute_scaffold_and_learn_now_sync(col, did: int, cids: List[int]) -> Dict[str, int]:
+    """
+    Trie les nouvelles cartes actives de `cids` selon le Scaffolding pédagogique,
+    les place en apprentissage immédiat (Learn Now) dans l'ordre exact,
+    puis reconstruit le paquet filtré `did`.
+    """
+    if not col or not cids:
+        return {"sorted_count": 0, "learn_now_count": 0, "rebuilt_count": 0}
+
+    from .unlock_item import scaffolding_sort_cards, put_cards_in_learn_now
+
+    sort_res = scaffolding_sort_cards(col=col, cids=cids, reposition=False)
+    ordered = list(sort_res.get("sorted_cids", []))
+    learn_now_count = put_cards_in_learn_now(col, ordered) if ordered else 0
+    res = col.sched.rebuild_filtered_deck(did)
+    return {
+        "sorted_count": int(sort_res.get("sorted_count", 0)),
+        "learn_now_count": int(learn_now_count),
+        "rebuilt_count": int(getattr(res, "count", 0)),
+    }
 
 
 def unsuspend_and_rebuild_gui(parent_mw, did: int, cids: List[int], label: str):
@@ -200,6 +450,29 @@ def unsuspend_and_rebuild_gui(parent_mw, did: int, cids: List[int], label: str):
     CollectionOp(parent=parent_mw, op=op).success(on_success).run_in_background()
 
 
+def scaffold_and_learn_now_gui(parent_mw, did: int, cids: List[int]):
+    """Applique Tri intelligent + Learn Now et reconstruit le paquet filtré via CollectionOp."""
+    if not cids:
+        tooltip("Aucune carte nouvelle active à trier.")
+        return
+
+    from aqt.operations import CollectionOp
+
+    def op(col):
+        return execute_scaffold_and_learn_now_sync(col, did, cids)
+
+    def on_success(res: Dict[str, int]):
+        ln_cnt = res.get("learn_now_count", 0)
+        reb_cnt = res.get("rebuilt_count", 0)
+        tooltip(f"{ln_cnt} carte(s) triée(s) et placée(s) en Learn Now ({reb_cnt} dans le paquet).")
+        if getattr(parent_mw, "overview", None):
+            parent_mw.overview.refresh()
+        else:
+            parent_mw.reset()
+
+    CollectionOp(parent=parent_mw, op=op).success(on_success).run_in_background()
+
+
 def open_browser_for_deck(parent_mw, deck: dict):
     """Ouvre l'explorateur Anki sur toutes les cartes de l'item / sous-partie."""
     queries = extract_action_queries(deck)
@@ -210,12 +483,77 @@ def open_browser_for_deck(parent_mw, deck: dict):
     dialogs.open("Browser", parent_mw, search=(query_browser,))
 
 
-def handle_overview_action(overview: Overview, action: str) -> None:
-    """Traite les actions cliquées depuis la page Overview."""
-    if not overview or not overview.mw or not overview.mw.col:
+def _toggle_setting_flag(key: str, default: bool = False) -> bool:
+    """Inverse un booléen dans les réglages des paquets filtrés et le sauvegarde."""
+    settings = load_filtered_decks_settings()
+    new_val = not bool(settings.get(key, default))
+    settings[key] = new_val
+    save_filtered_decks_settings(settings)
+    return new_val
+
+
+def handle_overview_action(overview: Optional[Overview], action: str) -> None:
+    """Traite les actions cliquées depuis la page Overview ou DeckBrowser."""
+    target_mw = overview.mw if (overview and getattr(overview, "mw", None)) else mw
+    if not target_mw or not getattr(target_mw, "col", None):
         return
 
-    deck = overview.mw.col.decks.current()
+    if action == "toggle_sort_items":
+        new_val = _toggle_setting_flag("sort_items_by_cards", default=False)
+        msg = "Tri des items : du plus rempli au plus vide." if new_val else "Tri des items : par numéro."
+        tooltip(msg)
+        if getattr(target_mw, "state", "") == "overview" and getattr(target_mw, "overview", None):
+            target_mw.overview.refresh()
+        else:
+            target_mw.reset()
+        return
+
+    if action == "toggle_ordered_notify":
+        new_val = _toggle_setting_flag("ordered_notify_item_change", default=True)
+        tooltip("Notification au changement d'item activée." if new_val else "Notification au changement d'item désactivée.")
+        if getattr(target_mw, "overview", None):
+            target_mw.overview.refresh()
+        return
+
+    if action == "toggle_ordered_ignore_subdecks":
+        new_val = _toggle_setting_flag("ordered_ignore_subdecks", default=True)
+        tooltip(
+            "Mode toutes matières confondues activé (item par item)."
+            if new_val
+            else "Regroupement par matière activé."
+        )
+        if getattr(target_mw, "overview", None):
+            target_mw.overview.refresh()
+        return
+
+    if action == "ordered_skip_item":
+        from .ordered_subject_session import session_manager
+        session_manager.skip_current_item(target_mw)
+        return
+
+    if action == "ordered_skip_subject":
+        from .ordered_subject_session import session_manager
+        session_manager.skip_current_subject(target_mw)
+        return
+
+    col = target_mw.col
+    deck = col.decks.current()
+
+    if action == "start_ordered_subject" and is_edn_subject_deck(deck):
+        from .ordered_subject_session import session_manager
+        session_manager.start_session(target_mw, deck["id"])
+        return
+
+    if action == "start_ordered_root" and is_edn_root_filtered_deck(deck):
+        from .ordered_subject_session import session_manager
+        session_manager.start_session(target_mw, deck["id"])
+        return
+
+    if action == "resume_ordered_session":
+        from .ordered_subject_session import session_manager
+        session_manager.resume_session(target_mw)
+        return
+
     if not is_edn_filtered_deck(deck):
         return
 
@@ -224,25 +562,31 @@ def handle_overview_action(overview: Overview, action: str) -> None:
         return
 
     q_browser, q_a, q_all = queries
-    col = overview.mw.col
     did = deck["id"]
 
     if action == "browse":
-        open_browser_for_deck(overview.mw, deck)
+        open_browser_for_deck(target_mw, deck)
 
     elif action == "unsuspend_a":
         cids = col.find_cards(q_a)
         if not cids:
             tooltip("Aucune carte de rang A suspendue restante.")
             return
-        unsuspend_and_rebuild_gui(overview.mw, did, cids, label="Rangs A")
+        unsuspend_and_rebuild_gui(target_mw, did, cids, label="Rangs A")
 
     elif action == "unsuspend_all":
         cids = col.find_cards(q_all)
         if not cids:
             tooltip("Aucune carte suspendue restante pour cet item.")
             return
-        unsuspend_and_rebuild_gui(overview.mw, did, cids, label="Item complet")
+        unsuspend_and_rebuild_gui(target_mw, did, cids, label="Item complet")
+
+    elif action == "scaffold_learn_now":
+        cids = get_new_active_cids(col, q_browser, did)
+        if not cids:
+            tooltip("Aucune carte nouvelle active à trier pour cet item.")
+            return
+        scaffold_and_learn_now_gui(target_mw, did, cids)
 
 
 def on_overview_will_render_content(overview: Overview, content: OverviewContent) -> None:
@@ -251,7 +595,48 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
         if not overview or not overview.mw or not overview.mw.col:
             return
 
-        deck = overview.mw.col.decks.current()
+        col = overview.mw.col
+        deck = col.decks.current()
+
+        if is_edn_root_filtered_deck(deck):
+            settings = load_filtered_decks_settings()
+            sort_by_cards = bool(settings.get("sort_items_by_cards", False))
+            notify_enabled = bool(settings.get("ordered_notify_item_change", True))
+            ignore_subdecks = bool(settings.get("ordered_ignore_subdecks", True))
+            leaves = get_root_ordered_leaf_decks(
+                col,
+                deck["name"],
+                sort_by_cards=sort_by_cards,
+                ignore_subdecks=ignore_subdecks,
+            )
+            active_subjects = len({d["subject_short"] for d in leaves})
+            active_items = len({d.get("item_key", d["short_label"]) for d in leaves})
+            total_cards = sum(d["count"] for d in leaves)
+            content.table += render_root_action_panel(
+                active_subjects_count=active_subjects,
+                active_items_count=active_items,
+                total_cards=total_cards,
+                notify_enabled=notify_enabled,
+                sort_by_cards=sort_by_cards,
+                ignore_subdecks=ignore_subdecks,
+            )
+            return
+
+        if is_edn_subject_deck(deck):
+            settings = load_filtered_decks_settings()
+            sort_by_cards = bool(settings.get("sort_items_by_cards", False))
+            notify_enabled = bool(settings.get("ordered_notify_item_change", True))
+            leaves = get_subject_ordered_leaf_decks(col, deck["name"], sort_by_cards=sort_by_cards)
+            active_items = len({d.get("item_key", d["short_label"]) for d in leaves})
+            total_cards = sum(d["count"] for d in leaves)
+            content.table += render_subject_action_panel(
+                active_items_count=active_items,
+                total_cards=total_cards,
+                notify_enabled=notify_enabled,
+                sort_by_cards=sort_by_cards,
+            )
+            return
+
         if not is_edn_filtered_deck(deck):
             return
 
@@ -259,11 +644,23 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
         if not queries:
             return
 
-        _, q_a, q_all = queries
-        col = overview.mw.col
+        q_browser, q_a, q_all = queries
         count_a, count_all = get_suspended_counts(col, q_a, q_all)
+        count_new = len(get_new_active_cids(col, q_browser, deck["id"]))
 
-        panel_html = render_action_panel(count_a=count_a, count_all=count_all)
+        resume_info = None
+        try:
+            from .ordered_subject_session import session_manager
+            resume_info = session_manager.get_resume_info(deck["id"])
+        except Exception:
+            resume_info = None
+
+        panel_html = render_action_panel(
+            count_a=count_a,
+            count_all=count_all,
+            count_new=count_new,
+            resume_info=resume_info,
+        )
         content.table += panel_html
     except Exception as e:
         log_error(f"Erreur injection bandeau actions EDN: {e}")
@@ -288,6 +685,9 @@ def on_webview_did_receive_js_message(handled: Tuple[bool, Any], message: str, c
         if mw and getattr(mw, "overview", None):
             handle_overview_action(mw.overview, action)
             return (True, None)
+
+        handle_overview_action(None, action)
+        return (True, None)
     except Exception as e:
         log_error(f"Erreur traitement action pycmd ({message}): {e}")
 
@@ -295,6 +695,7 @@ def on_webview_did_receive_js_message(handled: Tuple[bool, Any], message: str, c
 
 
 _RENDER_PAGE_WRAPPED = False
+
 
 def setup_overview_render_page_wrapper() -> None:
     """
@@ -310,7 +711,10 @@ def setup_overview_render_page_wrapper() -> None:
     def wrapped_render_page(self: Overview) -> None:
         try:
             deck = self.mw.col.decks.current()
-            if is_edn_filtered_deck(deck) and self.mw.col.sched._is_finished():
+            if (
+                (is_edn_filtered_deck(deck) or is_edn_subject_deck(deck) or is_edn_root_filtered_deck(deck))
+                and self.mw.col.sched._is_finished()
+            ):
                 content = OverviewContent(
                     deck=deck["name"],
                     shareLink="",
@@ -336,7 +740,391 @@ def setup_overview_render_page_wrapper() -> None:
     log("Wrapper Overview._renderPage installé pour paquets filtrés EDN.")
 
 
+# ── Tri des items dans le DeckBrowser principal d'Anki ──
+
+def get_sorted_deck_node_children(node: Any, is_under_edn_root: bool, sort_by_cards: bool) -> List[Any]:
+    """
+    Retourne la liste des enfants d'un DeckTreeNode, triée par nombre décroissant
+    de cartes restantes (du plus rempli en haut au plus vide en bas) lorsque `sort_by_cards`
+    est actif sous la racine EDN - Paquets Filtrés (niveau >= 2 : matières et items).
+    """
+    children = list(getattr(node, "children", []))
+    node_level = int(getattr(node, "level", 0))
+    if sort_by_cards and is_under_edn_root and node_level >= 1:
+        if node_level >= 3:
+            children.sort(
+                key=lambda c: (
+                    0 if _is_generalites_label(str(getattr(c, "name", ""))) else 1,
+                    -(
+                        int(getattr(c, "new_count", 0))
+                        + int(getattr(c, "learn_count", 0))
+                        + int(getattr(c, "review_count", 0))
+                    ),
+                    str(getattr(c, "name", "")).lower(),
+                )
+            )
+        else:
+            children.sort(
+                key=lambda c: (
+                    -(
+                        int(getattr(c, "new_count", 0))
+                        + int(getattr(c, "learn_count", 0))
+                        + int(getattr(c, "review_count", 0))
+                    ),
+                    str(getattr(c, "name", "")).lower(),
+                )
+            )
+    return children
+
+
+_DECK_BROWSER_SORT_WRAPPED = False
+_DECK_BROWSER_SORT_BTN_ID = "edn-deckbrowser-sort-toggle"
+
+
+def _render_deck_browser_sort_button(stats_html: str) -> str:
+    """Injecte de façon idempotente un bouton discret de bascule de tri sur l'écran d'accueil."""
+    if _DECK_BROWSER_SORT_BTN_ID in (stats_html or ""):
+        return stats_html or ""
+
+    settings = load_filtered_decks_settings()
+    sort_by_cards = bool(settings.get("sort_items_by_cards", False))
+    label = "Tri paquets EDN : Cartes ↓" if sort_by_cards else "Tri paquets EDN : Numéro"
+
+    btn_html = f"""
+<div id="{_DECK_BROWSER_SORT_BTN_ID}" style="margin: 6px auto 8px auto; text-align: center;">
+  <button type="button"
+          onclick="pycmd('edn_action:toggle_sort_items'); return false;"
+          title="Trier les items sous EDN - Paquets Filtrés du plus rempli au plus vide (ou par numéro)"
+          style="cursor: pointer; padding: 5px 12px; border-radius: 5px; border: 1px solid var(--border, #c4c4c4); background: var(--button-bg, #fcfcfc); color: var(--fg, inherit); font-size: 12px; font-weight: 500; font-family: inherit;">
+    {label}
+  </button>
+</div>
+"""
+    return f"{btn_html}{stats_html or ''}"
+
+
+def _on_deck_browser_will_render_sort_btn(deck_browser: Any, content: Any) -> None:
+    """Affiche le bouton de tri sur le DeckBrowser uniquement si des paquets filtrés EDN existent."""
+    try:
+        if not get_edn_filtered_deck_ids():
+            return
+        if hasattr(content, "stats"):
+            content.stats = _render_deck_browser_sort_button(content.stats or "")
+    except Exception as e:
+        log_error(f"Erreur injection bouton tri DeckBrowser EDN: {e}")
+
+
+def setup_deck_browser_sort_hooks() -> None:
+    """
+    Enveloppe DeckBrowser._render_deck_node pour trier les items sous
+    'EDN - Paquets Filtrés::<Matière>' par nombre de cartes décroissant sans muter les nœuds protobuf.
+    """
+    global _DECK_BROWSER_SORT_WRAPPED
+    if _DECK_BROWSER_SORT_WRAPPED:
+        return
+
+    try:
+        from aqt.deckbrowser import DeckBrowser
+        orig_render_node = DeckBrowser._render_deck_node
+
+        def wrapped_render_node(self: DeckBrowser, node: Any, ctx: Any) -> str:
+            try:
+                settings = load_filtered_decks_settings()
+                sort_by_cards = bool(settings.get("sort_items_by_cards", False))
+            except Exception:
+                sort_by_cards = False
+
+            node_name = str(getattr(node, "name", ""))
+            node_level = int(getattr(node, "level", 0))
+            in_edn_tree = getattr(ctx, "_edn_in_filtered_tree", False)
+            if node_level == 1:
+                in_edn_tree = (node_name == ROOT_DECK_NAME)
+
+            if not sort_by_cards or not in_edn_tree:
+                prev_flag = getattr(ctx, "_edn_in_filtered_tree", False)
+                ctx._edn_in_filtered_tree = in_edn_tree
+                try:
+                    return orig_render_node(self, node, ctx)
+                finally:
+                    ctx._edn_in_filtered_tree = prev_flag
+
+            # Rendu identique au natif mais avec les enfants triés par cartes décroissantes
+            prefix = "+" if node.collapsed else "−"
+            indent_str = "&nbsp;" * 6 * (node_level - 1)
+            klass = "deck current" if node.deck_id == ctx.current_deck_id else "deck"
+
+            buf = (
+                "<tr class='%s' id='%d' onclick='if(event.shiftKey) return pycmd(\"select:%d\")'>"
+                % (klass, node.deck_id, node.deck_id)
+            )
+            if node.children:
+                collapse = (
+                    "<a class=collapse href=# onclick='return pycmd(\"collapse:%d\")'>%s</a>"
+                    % (node.deck_id, prefix)
+                )
+            else:
+                collapse = "<span class=collapse></span>"
+            extraclass = "filtered" if node.filtered else ""
+            buf += """
+
+        <td class=decktd colspan=5>%s%s<a class="deck %s"
+        href=# onclick="return pycmd('open:%d')">%s</a></td>""" % (
+                indent_str,
+                collapse,
+                extraclass,
+                node.deck_id,
+                html.escape(node.name),
+            )
+
+            def _nonzero(cnt: int, cls: str) -> str:
+                return f'<span class="{cls if cnt else "zero-count"}">{cnt}</span>'
+
+            buf += ("<td align=end>%s</td>" * 3) % (
+                _nonzero(node.new_count, "new-count"),
+                _nonzero(node.learn_count, "learn-count"),
+                _nonzero(node.review_count, "review-count"),
+            )
+            buf += (
+                "<td align=center class=opts><a onclick='return pycmd(\"opts:%d\");'>"
+                "<img src='/_anki/imgs/gears.svg' class=gears></a></td></tr>" % node.deck_id
+            )
+
+            if not node.collapsed:
+                prev_flag = getattr(ctx, "_edn_in_filtered_tree", False)
+                ctx._edn_in_filtered_tree = in_edn_tree
+                try:
+                    sorted_children = get_sorted_deck_node_children(node, in_edn_tree, sort_by_cards)
+                    for child in sorted_children:
+                        buf += self._render_deck_node(child, ctx)
+                finally:
+                    ctx._edn_in_filtered_tree = prev_flag
+            return buf
+
+        DeckBrowser._render_deck_node = wrapped_render_node
+        gui_hooks.deck_browser_will_render_content.append(_on_deck_browser_will_render_sort_btn)
+        _DECK_BROWSER_SORT_WRAPPED = True
+        log("Hooks de tri DeckBrowser EDN installés.")
+    except Exception as e:
+        log_error(f"Erreur installation hooks tri DeckBrowser EDN: {e}")
+
+
+# ── Menu contextuel sur la roue de réglage (DeckBrowser) ──
+
+def get_subject_filtered_deck_ids(col, subject_deck_name: str) -> List[int]:
+    """Retourne les identifiants des paquets filtrés feuilles appartenant à une matière."""
+    if not col or not subject_deck_name:
+        return []
+    prefix = f"{subject_deck_name}::"
+    dids: List[int] = []
+    try:
+        for d in col.decks.all():
+            if d.get("dyn", False) and str(d.get("name", "")).startswith(prefix):
+                dids.append(int(d["id"]))
+    except Exception as e:
+        log_error(f"Erreur récupération paquets filtrés matière ({subject_deck_name}): {e}")
+    return dids
+
+
+def _gear_open_generator() -> None:
+    """Ouvre le générateur de paquets filtrés EDN."""
+    from .filtered_decks_dialog import open_filtered_decks_dialog
+    open_filtered_decks_dialog()
+
+
+def _gear_rebuild_decks(
+    target_mw: Any,
+    deck_ids: Optional[List[int]] = None,
+    scope_label: Optional[str] = None,
+) -> None:
+    """Régénère les paquets filtrés EDN (tous ou ceux d'une matière) et rafraîchit l'UI."""
+    if not target_mw or not getattr(target_mw, "col", None):
+        return
+    col = target_mw.col
+    target_dids = deck_ids if deck_ids is not None else get_edn_filtered_deck_ids(col=col)
+    if not target_dids:
+        tooltip("Aucun paquet filtré EDN actif.")
+        return
+
+    res = rebuild_all_edn_filtered_decks(col=col, deck_ids=target_dids)
+    target_mw.reset()
+    count = res.get("count", 0)
+    cards = res.get("total_cards", 0)
+    suffix = f" ({scope_label})" if scope_label else ""
+    tooltip(f"{count} paquet(s) filtré(s) régénéré(s){suffix} ({cards} carte(s) allouée(s)).")
+
+
+def _gear_empty_decks(
+    target_mw: Any,
+    deck_ids: Optional[List[int]] = None,
+    scope_label: Optional[str] = None,
+) -> None:
+    """Vide les paquets filtrés EDN (tous ou ceux d'une matière) et rafraîchit l'UI."""
+    if not target_mw or not getattr(target_mw, "col", None):
+        return
+    col = target_mw.col
+    if deck_ids is None:
+        count = empty_all_edn_filtered_decks(col=col)
+    else:
+        count = 0
+        for sub_did in deck_ids:
+            try:
+                col.sched.empty_filtered_deck(sub_did)
+                count += 1
+            except Exception as e:
+                log_error(f"Erreur vidage paquet filtré ({sub_did}): {e}")
+    target_mw.reset()
+    suffix = f" ({scope_label})" if scope_label else ""
+    tooltip(f"{count} paquet(s) filtré(s) vidé(s){suffix}.")
+
+
+def _gear_delete_all_filtered(target_mw: Any) -> None:
+    """Demande confirmation puis supprime toute l'arborescence 'EDN - Paquets Filtrés'."""
+    if not target_mw or not getattr(target_mw, "col", None):
+        return
+    confirmed = askUser(
+        "Voulez-vous vraiment vider et supprimer toute l'arborescence 'EDN - Paquets Filtrés' ?\n"
+        "Aucune carte ne sera perdue."
+    )
+    if not confirmed:
+        return
+    delete_all_edn_filtered_decks(col=target_mw.col)
+    target_mw.reset()
+    tooltip("Arborescence des paquets filtrés EDN supprimée.")
+
+
+def _gear_start_ordered_session(target_mw: Any, did: int) -> None:
+    """Démarre une session de révision ordonnée pour le paquet racine ou une matière."""
+    from .ordered_subject_session import session_manager
+    session_manager.start_session(target_mw, did)
+
+
+def _add_menu_action(sub_menu: Any, label: str, callback: Any, enabled: bool = True) -> Any:
+    """Ajoute une action au sous-menu avec état d'activation et connexion sécurisée."""
+    action = sub_menu.addAction(label)
+    if hasattr(action, "setEnabled"):
+        action.setEnabled(bool(enabled))
+    action.triggered.connect(lambda *_args, cb=callback: cb())
+    return action
+
+
+def on_deck_browser_will_show_options_menu(menu: Any, did: int) -> None:
+    """Hook Anki : ajoute un sous-menu 'Anki EDN' dans la roue de réglage des paquets."""
+    try:
+        if not mw or not getattr(mw, "col", None) or menu is None:
+            return
+        col = mw.col
+        deck = col.decks.get(did, default=False)
+
+        sub = getattr(menu, "_edn_gear_submenu", None)
+        if sub is None:
+            sub = menu.addMenu("Anki EDN")
+            menu._edn_gear_submenu = sub
+
+        if is_edn_root_filtered_deck(deck):
+            _add_menu_action(sub, "Générateur de paquets filtrés...", _gear_open_generator)
+            sub.addSeparator()
+            _add_menu_action(
+                sub,
+                "Régénérer tous les paquets filtrés",
+                lambda m=mw: _gear_rebuild_decks(m),
+            )
+            _add_menu_action(
+                sub,
+                "Vider tous les paquets filtrés",
+                lambda m=mw: _gear_empty_decks(m),
+            )
+            _add_menu_action(
+                sub,
+                "Révision ordonnée (toutes matières)",
+                lambda m=mw, d=did: _gear_start_ordered_session(m, d),
+            )
+            sub.addSeparator()
+            _add_menu_action(
+                sub,
+                "Supprimer l'arborescence filtrée...",
+                lambda m=mw: _gear_delete_all_filtered(m),
+            )
+            return
+
+        if is_edn_subject_deck(deck):
+            sub_dids = get_subject_filtered_deck_ids(col, deck["name"])
+            has_sub_dids = bool(sub_dids)
+            short_name = deck["name"].split("::")[-1]
+            _add_menu_action(
+                sub,
+                "Régénérer les paquets de cette matière",
+                lambda m=mw, ids=list(sub_dids), lbl=short_name: _gear_rebuild_decks(m, deck_ids=ids, scope_label=lbl),
+                enabled=has_sub_dids,
+            )
+            _add_menu_action(
+                sub,
+                "Vider les paquets de cette matière",
+                lambda m=mw, ids=list(sub_dids), lbl=short_name: _gear_empty_decks(m, deck_ids=ids, scope_label=lbl),
+                enabled=has_sub_dids,
+            )
+            _add_menu_action(
+                sub,
+                "Révision ordonnée (cette matière)",
+                lambda m=mw, d=did: _gear_start_ordered_session(m, d),
+                enabled=has_sub_dids,
+            )
+            sub.addSeparator()
+            _add_menu_action(sub, "Générateur de paquets filtrés...", _gear_open_generator)
+            return
+
+        if is_edn_filtered_deck(deck):
+            queries = extract_action_queries(deck)
+            if queries:
+                q_browser, q_a, q_all = queries
+                count_a, count_all = get_suspended_counts(col, q_a, q_all)
+                new_cids = get_new_active_cids(col, q_browser, did)
+
+                _add_menu_action(
+                    sub,
+                    "Voir dans l'explorateur",
+                    lambda m=mw, dk=deck: open_browser_for_deck(m, dk),
+                )
+                _add_menu_action(
+                    sub,
+                    f"Dé-suspendre rangs A ({count_a})",
+                    lambda m=mw, d=did, q=q_a: unsuspend_and_rebuild_gui(m, d, m.col.find_cards(q), label="Rangs A"),
+                    enabled=(count_a > 0),
+                )
+                _add_menu_action(
+                    sub,
+                    f"Dé-suspendre tout ({count_all})",
+                    lambda m=mw, d=did, q=q_all: unsuspend_and_rebuild_gui(m, d, m.col.find_cards(q), label="Item complet"),
+                    enabled=(count_all > 0),
+                )
+                _add_menu_action(
+                    sub,
+                    f"Tri intelligent + Learn Now ({len(new_cids)})",
+                    lambda m=mw, d=did, cids=list(new_cids): scaffold_and_learn_now_gui(m, d, cids),
+                    enabled=bool(new_cids),
+                )
+                sub.addSeparator()
+            _add_menu_action(sub, "Générateur de paquets filtrés...", _gear_open_generator)
+            return
+
+        _add_menu_action(sub, "Générateur de paquets filtrés...", _gear_open_generator)
+        if get_edn_filtered_deck_ids(col=col):
+            sub.addSeparator()
+            _add_menu_action(
+                sub,
+                "Régénérer les paquets filtrés",
+                lambda m=mw: _gear_rebuild_decks(m),
+            )
+            _add_menu_action(
+                sub,
+                "Vider les paquets filtrés",
+                lambda m=mw: _gear_empty_decks(m),
+            )
+    except Exception as e:
+        log_error(f"Erreur menu roue de réglage EDN: {e}")
+
+
 _HOOKS_INITIALIZED = False
+
 
 def init_filtered_deck_actions() -> None:
     """Installe tous les hooks et intercepteurs pour les actions de paquets filtrés EDN."""
@@ -347,7 +1135,14 @@ def init_filtered_deck_actions() -> None:
     try:
         gui_hooks.overview_will_render_content.append(on_overview_will_render_content)
         gui_hooks.webview_did_receive_js_message.append(on_webview_did_receive_js_message)
+        gui_hooks.deck_browser_will_show_options_menu.append(on_deck_browser_will_show_options_menu)
         setup_overview_render_page_wrapper()
+        setup_deck_browser_sort_hooks()
+        try:
+            from .ordered_subject_session import init_ordered_subject_session_hooks
+            init_ordered_subject_session_hooks()
+        except Exception as e:
+            log_error(f"Erreur initialisation session ordonnée EDN: {e}")
         _HOOKS_INITIALIZED = True
         log("Hooks d'actions rapides pour paquets filtrés EDN initialisés avec succès.")
     except Exception as e:

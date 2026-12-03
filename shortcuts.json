@@ -4,6 +4,14 @@
   "addon_name": "Anki EDN - Module Principal et Installateur",
   "shortcuts": [
     {
+      "id": "filtered_decks.unlock_item",
+      "label": "Debloquer un item etudie (Tri intelligent)",
+      "scope": "main",
+      "default": "Ctrl+Alt+U",
+      "fallbacks": ["Ctrl+Shift+U", "Alt+U"],
+      "config_key": "unlock_studied_item"
+    },
+    {
       "id": "filtered_decks.generate",
       "label": "Generateur de paquets filtres EDN",
       "scope": "main",
@@ -28,12 +36,20 @@
       "config_key": "filtered_decks_empty"
     },
     {
-      "id": "quick_tagger.reviewer",
-      "label": "Ajouter une etiquette a la volee (Revision)",
+      "id": "filtered_decks.ordered_skip_item",
+      "label": "Passer l'item (Revision ordonnee)",
       "scope": "reviewer",
-      "default": "T",
-      "fallbacks": ["Shift+T", "Ctrl+T", "Alt+T"],
-      "config_key": "quick_tagger_reviewer"
+      "default": "Alt+Right",
+      "fallbacks": ["Alt+Shift+I", "Ctrl+Shift+Right"],
+      "config_key": "ordered_skip_item_reviewer"
+    },
+    {
+      "id": "filtered_decks.ordered_skip_subject",
+      "label": "Passer la matiere (Revision ordonnee)",
+      "scope": "reviewer",
+      "default": "Alt+Shift+Right",
+      "fallbacks": ["Alt+Shift+M", "Ctrl+Alt+M"],
+      "config_key": "ordered_skip_subject_reviewer"
     }
   ]
 }

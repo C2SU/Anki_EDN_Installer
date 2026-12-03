@@ -617,3 +617,43 @@ def test_cpam_and_sst_abbreviations_present():
     assert card_styles.ABBR_TOOLTIPS_MAP.get("SST") == "Service de Santé au Travail"
 
 
+def test_new_medical_abbreviations_and_js_present():
+    """Vérifie la présence des nouvelles abréviations (APA, PBR, SHU, AT/MP, SBAU) et leur injection JS."""
+    from Anki_EDN_Installer import card_styles
+
+    expected = {
+        "APA": "Allocation personnalisée d'autonomie",
+        "PBR": "Ponction biopsie rénale",
+        "SHU": "Syndrome hémolytique et urémique",
+        "AT/MP": "Accident du travail / Maladie professionnelle",
+        "SBAU": "Syndrome du bas appareil urinaire",
+    }
+    js = card_styles._build_symbol_tooltips_js()
+    for abbr, desc in expected.items():
+        assert card_styles.ABBR_TOOLTIPS_MAP.get(abbr) == desc
+        assert abbr in js
+
+
+def test_max_tombe_stars_default_and_note_types():
+    """Vérifie le défaut maxTombeStars=3 et l'utilisation de prefs.maxTombeStars dans les 7 templates."""
+    from pathlib import Path
+    from Anki_EDN_Installer import card_styles
+
+    assert card_styles.DEFAULT_PREFS.get("maxTombeStars") == 3
+
+    notes_dir = Path(r"c:\Users\Pipou\Scandi&Sodi Dropbox\A Z\pole inf\ECN Anki\Addons\notes type")
+    note_files = [
+        "basique.txt",
+        "trou.txt",
+        "syndrome.txt",
+        "syndrome2.txt",
+        "sémio.txt",
+        "sémio2.txt",
+        "sémio3.txt",
+    ]
+    for fname in note_files:
+        content = (notes_dir / fname).read_text(encoding="utf-8")
+        assert content.count("prefs.maxTombeStars") == 2, f"{fname} should reference prefs.maxTombeStars twice"
+        assert "Math.min(tombeLabels.length, 3)" not in content, f"{fname} still hardcodes 3 stars"
+
+

@@ -8,6 +8,7 @@ and 'Description' in Syndrome / Semiologie) to guide card creators.
 from __future__ import annotations
 
 import re
+import weakref
 from typing import Any, Optional, Sequence
 
 from aqt import mw, gui_hooks
@@ -104,6 +105,72 @@ def is_field_empty(content: str) -> bool:
     return len(text_only) == 0
 
 
+def _has_list_markup(content: str) -> bool:
+    """Return True if content already contains HTML list markup."""
+    if not content:
+        return False
+    return bool(re.search(r"<(?:ul|ol|li)\b", content, re.IGNORECASE))
+
+
+def _is_note_already_initialized(editor: Editor, note: Any) -> bool:
+    """Return True if this exact note instance was already initialized in this editor."""
+    if not editor or note is None:
+        return False
+    ref = getattr(editor, "_edn_bullet_init_note_ref", None)
+    if ref is not None:
+        try:
+            if ref() is note:
+                return True
+        except Exception:
+            pass
+    fallback_id = getattr(editor, "_edn_bullet_init_note_id", None)
+    if fallback_id is not None and fallback_id == id(note):
+        return True
+    return False
+
+
+def _mark_note_initialized(editor: Editor, note: Any) -> None:
+    """Record that this note instance has been initialized by the bullet guide."""
+    if not editor or note is None:
+        return
+    try:
+        editor._edn_bullet_init_note_ref = weakref.ref(note)
+        editor._edn_bullet_init_note_id = None
+    except TypeError:
+        editor._edn_bullet_init_note_ref = None
+        editor._edn_bullet_init_note_id = id(note)
+
+
+def strip_empty_list_items(html: str) -> str:
+    """Remove ghost empty <li></li> items and leading/trailing empty list items.
+
+    Preserves any <li> containing text, media, <kbd> links, or nested <ul>/<ol> lists.
+    """
+    if not html or not _has_list_markup(html):
+        return html
+
+    result = re.sub(r"<li(?:\s[^>]*)?>\s*</li>", "", html, flags=re.IGNORECASE)
+
+    leading_re = re.compile(
+        r"(<(?:ul|ol)(?:\s[^>]*)?>\s*)<li(?:\s[^>]*)?>(?:\s|<br\s*/?>|&nbsp;)*</li>",
+        re.IGNORECASE,
+    )
+    trailing_re = re.compile(
+        r"<li(?:\s[^>]*)?>(?:\s|<br\s*/?>|&nbsp;)*</li>(\s*</(?:ul|ol)>)",
+        re.IGNORECASE,
+    )
+    while True:
+        updated = leading_re.sub(r"\1", result)
+        updated = trailing_re.sub(r"\1", updated)
+        if updated == result:
+            break
+        result = updated
+
+    if is_field_empty(result):
+        return ""
+    return result
+
+
 def apply_initial_bullet_to_note(note, editor: Optional[Editor] = None) -> bool:
     """
     If note is an EDN note and target fields (Verso, Description, Answer) are empty,
@@ -117,9 +184,9 @@ def apply_initial_bullet_to_note(note, editor: Optional[Editor] = None) -> bool:
 
     changed = False
     for fld_name in note.keys():
-        if fld_name.lower() in BULLET_TARGET_FIELDS:
+        if fld_name.strip().lower() in BULLET_TARGET_FIELDS:
             cur_val = note[fld_name]
-            if is_field_empty(cur_val):
+            if not _has_list_markup(cur_val) and is_field_empty(cur_val):
                 note[fld_name] = DEFAULT_INITIAL_BULLET
                 changed = True
 
@@ -128,29 +195,61 @@ def apply_initial_bullet_to_note(note, editor: Optional[Editor] = None) -> bool:
 
 def clean_empty_bullets_from_note(note) -> bool:
     """
-    Before saving, clean fields that only contain empty bullet tags so that
-    blank fields remain genuinely blank and do not trigger empty card errors.
+    Before saving, clean fields that only contain empty bullet tags and strip
+    ghost empty <li> items so blank fields remain blank and lists stay clean.
     """
     if not note:
         return False
 
     changed = False
     for fld_name in note.keys():
-        if fld_name.lower() in BULLET_TARGET_FIELDS:
-            cur_val = (note[fld_name] or "").strip()
-            if cur_val in EMPTY_BULLET_PATTERNS or (("<ul>" in cur_val or "<li>" in cur_val) and is_field_empty(cur_val)):
+        if fld_name.strip().lower() in BULLET_TARGET_FIELDS:
+            raw_val = note[fld_name] or ""
+            cur_val = raw_val.strip()
+            if cur_val in EMPTY_BULLET_PATTERNS or (_has_list_markup(cur_val) and is_field_empty(cur_val)):
                 if note[fld_name] != "":
                     note[fld_name] = ""
+                    changed = True
+            elif _has_list_markup(cur_val):
+                cleaned = strip_empty_list_items(raw_val)
+                if cleaned != raw_val:
+                    note[fld_name] = cleaned
                     changed = True
 
     return changed
 
 
+def _clean_stray_empty_bullets_from_all_fields(note) -> bool:
+    """Strip stray empty bullet placeholders copied into non-bullet notetypes (e.g. Cloze)."""
+    if not note:
+        return False
+
+    changed = False
+    for fld_name in note.keys():
+        cur_val = (note[fld_name] or "").strip()
+        if cur_val in EMPTY_BULLET_PATTERNS:
+            note[fld_name] = ""
+            changed = True
+    return changed
+
+
+def _handle_editor_note_init(editor: Editor, note: Any) -> None:
+    """Initialize or sanitize bullet placeholders once per note instance in addMode."""
+    if not getattr(editor, "addMode", False) or not note:
+        return
+    if _is_note_already_initialized(editor, note):
+        return
+    _mark_note_initialized(editor, note)
+    if is_edn_notetype_for_bullets(note):
+        apply_initial_bullet_to_note(note, editor)
+    elif is_bullet_guide_enabled():
+        _clean_stray_empty_bullets_from_all_fields(note)
+
+
 def _on_editor_set_note(editor: Editor, note: Any = None, *args, **kwargs) -> None:
     """Hook called when Editor.set_note is invoked (e.g. in Add Cards dialog)."""
     try:
-        if getattr(editor, "addMode", False) and note:
-            apply_initial_bullet_to_note(note, editor)
+        _handle_editor_note_init(editor, note)
     except Exception as e:
         log(f"[editor_bullet_guide] Erreur set_note: {e}")
 
@@ -158,16 +257,25 @@ def _on_editor_set_note(editor: Editor, note: Any = None, *args, **kwargs) -> No
 def _on_editor_load_note(editor: Editor, *args, **kwargs) -> None:
     """Hook called before Editor.loadNote is invoked (e.g. when switching notetypes in Add Cards)."""
     try:
-        if getattr(editor, "addMode", False) and getattr(editor, "note", None):
-            apply_initial_bullet_to_note(editor.note, editor)
+        _handle_editor_note_init(editor, getattr(editor, "note", None))
     except Exception as e:
         log(f"[editor_bullet_guide] Erreur load_note: {e}")
 
 
 def _on_editor_will_load_note(js: str, note: Any, editor: Editor) -> str:
-    """Inject editor-side JavaScript to guide list creation upon field focus."""
-    if not is_bullet_guide_enabled() or not is_edn_notetype_for_bullets(note):
-        return js
+    """Inject editor-side JavaScript to guide list creation upon field focus in addMode."""
+    if (
+        not is_bullet_guide_enabled()
+        or not getattr(editor, "addMode", False)
+        or not is_edn_notetype_for_bullets(note)
+    ):
+        reset_js = (
+            "(function(){try{"
+            "window._ednBulletTargetIndices=[];"
+            "window._ednBulletLoadSeq=(window._ednBulletLoadSeq||0)+1;"
+            "}catch(e){}})();"
+        )
+        return js + "\n" + reset_js
 
     import json
     target_indices = []
@@ -180,30 +288,64 @@ def _on_editor_will_load_note(js: str, note: Any, editor: Editor) -> str:
 
     target_json = json.dumps(target_indices)
 
-    # Client-side listener: When focusing an empty target field (Verso, Description),
-    # automatically initialize an unordered list.
+    # Client-side listener: When focusing an empty target field (Verso, Description)
+    # in AddCards for the first time on this note load, initialize an unordered list.
     bullet_js = f"""
     (function() {{
         try {{
-            var targetIndices = {target_json};
+            window._ednBulletTargetIndices = {target_json};
+            window._ednBulletLoadSeq = (window._ednBulletLoadSeq || 0) + 1;
+
+            function findEditable(container) {{
+                var rte = container.querySelector('.rich-text-editable');
+                if (rte && rte.shadowRoot) {{
+                    var shadowEd = rte.shadowRoot.querySelector('anki-editable[contenteditable="true"], [contenteditable="true"]');
+                    if (shadowEd) return shadowEd;
+                }}
+                var fallback = container.querySelector('anki-editable[contenteditable="true"], .rich-text-editable[contenteditable="true"]');
+                if (fallback && fallback.closest && fallback.closest('.CodeMirror')) {{
+                    return null;
+                }}
+                return fallback;
+            }}
+
             function attachBulletGuides() {{
-                targetIndices.forEach(function(idx) {{
+                var indices = window._ednBulletTargetIndices;
+                if (!Array.isArray(indices) || indices.length === 0) return;
+
+                indices.forEach(function(idx) {{
                     var container = document.querySelector('.field-container[data-index="' + idx + '"]');
                     if (!container) return;
-                    var editable = container.querySelector('[contenteditable]');
+                    var editable = findEditable(container);
                     if (!editable || editable._ednBulletHooked) return;
                     editable._ednBulletHooked = true;
 
-                    function triggerList() {{
-                        var text = editable.textContent.trim();
-                        if (text === "" && !editable.querySelector("ul, ol")) {{
-                            document.execCommand("insertUnorderedList", false, null);
-                        }}
+                    function markTouched() {{
+                        editable._ednBulletTouchedSeq = window._ednBulletLoadSeq;
                     }}
 
-                    editable.addEventListener("focus", triggerList);
-                    editable.addEventListener("click", triggerList);
-                    container.addEventListener("focusin", triggerList);
+                    editable.addEventListener("input", markTouched);
+                    editable.addEventListener("keydown", function(ev) {{
+                        if (ev.key === "Backspace" || ev.key === "Delete" || ev.key === "Enter") {{
+                            markTouched();
+                        }}
+                    }});
+
+                    editable.addEventListener("focus", function() {{
+                        var curIndices = window._ednBulletTargetIndices;
+                        if (!Array.isArray(curIndices) || curIndices.indexOf(idx) === -1) return;
+                        if (editable._ednBulletTouchedSeq === window._ednBulletLoadSeq) return;
+                        var root = editable.getRootNode ? editable.getRootNode() : document;
+                        if (root && root.activeElement !== editable) return;
+
+                        var text = (editable.textContent || "").replace(/\\u200b|\\u00a0/g, "").trim();
+                        if (text !== "") return;
+                        if (editable.querySelector("ul, ol, li, img, audio, video, iframe, svg, canvas, kbd")) return;
+                        if ((editable.innerHTML || "").indexOf("[sound:") !== -1) return;
+
+                        document.execCommand("insertUnorderedList", false, null);
+                        editable._ednBulletTouchedSeq = window._ednBulletLoadSeq;
+                    }});
                 }});
             }}
             attachBulletGuides();

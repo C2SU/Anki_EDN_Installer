@@ -1758,7 +1758,7 @@ class UnlockItemDialog(QDialog):
         scaff_layout.setSpacing(5)
 
         self.scaffolding_cb = QCheckBox(
-            "Activer le tri pédagogique « Scaffolding »"
+            "Activer le tri intelligent"
         )
         self.scaffolding_cb.setChecked(True)
         self.scaffolding_cb.toggled.connect(self._update_action_state)
@@ -1779,7 +1779,7 @@ class UnlockItemDialog(QDialog):
         self.learn_now_cb.setChecked(True)
         self.learn_now_cb.setToolTip(
             "Place les nouvelles cartes débloquées directement en file d'apprentissage immédiat "
-            "(sans limite journalière), en conservant l'ordre exact du Scaffolding."
+            "(sans limite journalière), en conservant l'ordre exact du tri intelligent."
         )
         self.learn_now_cb.toggled.connect(self._update_action_state)
         scaff_layout.addWidget(self.learn_now_cb)
@@ -1820,9 +1820,9 @@ class UnlockItemDialog(QDialog):
 
         footer.addStretch()
 
-        self.scaffold_only_btn = QPushButton("Scaffolder sans débloquer")
+        self.scaffold_only_btn = QPushButton("Trier sans débloquer")
         self.scaffold_only_btn.setToolTip(
-            "Applique le tri Scaffolding (et Learn Now si coché) uniquement aux nouvelles cartes "
+            "Applique le tri intelligent (et Learn Now si coché) uniquement aux nouvelles cartes "
             "déjà actives de cet item qui appartiennent au mode sélectionné "
             "(Essentielles, Rang A complet ou Item complet), sans débloquer de cartes supplémentaires."
         )
@@ -1955,7 +1955,7 @@ class UnlockItemDialog(QDialog):
             self.selected_title_label.setText("Aucun item sélectionné")
             self.selected_meta_label.setText("Sélectionnez un item dans la liste de gauche.")
             self.scaffold_only_btn.setEnabled(False)
-            self.scaffold_only_btn.setText("Scaffolder sans débloquer")
+            self.scaffold_only_btn.setText("Trier sans débloquer")
             self.unlock_btn.setEnabled(False)
             self.unlock_btn.setText("Sélectionnez un item")
             self.scaffolding_preview_label.setText(
@@ -1988,19 +1988,19 @@ class UnlockItemDialog(QDialog):
             if not apply_scaff and learn_now:
                 self.scaffold_only_btn.setText(f"Learn Now sans débloquer ({active_new_n})")
             else:
-                self.scaffold_only_btn.setText(f"Scaffolder sans débloquer ({active_new_n})")
+                self.scaffold_only_btn.setText(f"Trier sans débloquer ({active_new_n})")
         else:
-            self.scaffold_only_btn.setText("Scaffolder sans débloquer")
+            self.scaffold_only_btn.setText("Trier sans débloquer")
 
         self.unlock_btn.setEnabled(to_unlock > 0 or (total_m > 0 and (apply_scaff or learn_now)))
 
         if to_unlock > 0:
-            s_suffix = " (Scaffolding)" if apply_scaff else ""
+            s_suffix = " (Tri intelligent)" if apply_scaff else ""
             self.unlock_btn.setText(
                 f"Débloquer {to_unlock} carte{'s' if to_unlock > 1 else ''}{s_suffix}"
             )
         elif total_m > 0 and apply_scaff:
-            self.unlock_btn.setText("Appliquer le tri Scaffolding à l'item")
+            self.unlock_btn.setText("Appliquer le tri intelligent à l'item")
         elif total_m > 0 and learn_now:
             self.unlock_btn.setText("Mettre l'item en apprentissage immédiat")
         else:
@@ -2022,7 +2022,7 @@ class UnlockItemDialog(QDialog):
 
         try:
             if mw and hasattr(mw, "checkpoint"):
-                action_lbl = "Déblocage" if unsuspend else "Scaffolding"
+                action_lbl = "Déblocage" if unsuspend else "Tri intelligent"
                 mw.checkpoint(f"{action_lbl} {self.selected_item.title}")
 
             res = unlock_studied_item(
@@ -2061,7 +2061,7 @@ class UnlockItemDialog(QDialog):
         else:
             msg_parts.append("aucune carte débloquée")
         if apply_scaff and sorted_n > 0:
-            msg_parts.append(f"{sorted_n} nouvelle{'s' if sorted_n > 1 else ''} ordonnée{'s' if sorted_n > 1 else ''} en tête (Scaffolding)")
+            msg_parts.append(f"{sorted_n} nouvelle{'s' if sorted_n > 1 else ''} ordonnée{'s' if sorted_n > 1 else ''} en tête (tri intelligent)")
         if learn_now and learn_now_n > 0:
             msg_parts.append(f"{learn_now_n} en apprentissage immédiat (Learn Now)")
         rebuilt_n = res.get("rebuilt_filtered_decks", 0)
@@ -2138,7 +2138,7 @@ def render_deck_browser_unlock_button(stats_html: str) -> str:
 <div id="{HOME_BUTTON_ELEMENT_ID}" style="margin: 14px auto 10px auto; text-align: center;">
   <button type="button"
           onclick="pycmd('edn_unlock_item'); return false;"
-          title="Rechercher un item étudié, le débloquer progressivement et appliquer le tri Scaffolding"
+          title="Rechercher un item étudié, le débloquer progressivement et appliquer le tri intelligent"
           style="cursor: pointer; padding: 7px 16px; border-radius: 6px; border: 1px solid var(--border, #94a3b8); background: var(--button-bg, rgba(37, 99, 235, 0.12)); color: var(--fg, inherit); font-size: 13px; font-weight: 600; font-family: inherit;">
     Débloquer un item étudié
   </button>

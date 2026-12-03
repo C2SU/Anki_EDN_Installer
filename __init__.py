@@ -104,6 +104,32 @@ def init_addon():
                 shortcut="Ctrl+Alt+E",
                 shortcut_key="filtered_decks_empty"
             )
+
+            try:
+                from .ordered_subject_session import (
+                    session_manager as _ordered_session_mgr,
+                    ORDERED_SKIP_ITEM_KEY,
+                    ORDERED_SKIP_ITEM_DEFAULT,
+                    ORDERED_SKIP_SUBJECT_KEY,
+                    ORDERED_SKIP_SUBJECT_DEFAULT,
+                )
+                register_action_shortcut_only(
+                    "filtered_decks",
+                    "Passer l'item (Révision ordonnée)",
+                    lambda: _ordered_session_mgr.skip_current_item(mw),
+                    shortcut=ORDERED_SKIP_ITEM_DEFAULT,
+                    shortcut_key=ORDERED_SKIP_ITEM_KEY,
+                )
+                register_action_shortcut_only(
+                    "filtered_decks",
+                    "Passer la matière (Révision ordonnée)",
+                    lambda: _ordered_session_mgr.skip_current_subject(mw),
+                    shortcut=ORDERED_SKIP_SUBJECT_DEFAULT,
+                    shortcut_key=ORDERED_SKIP_SUBJECT_KEY,
+                )
+            except Exception as e:
+                log(f"Erreur enregistrement raccourcis révision ordonnée: {e}")
+
             log("Filtered Decks module loaded.")
         except Exception as e:
             log(f"Erreur chargement filtered_decks: {e}")

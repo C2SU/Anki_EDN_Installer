@@ -1,53 +1,96 @@
-<h1>Anki EDN Assistant (Version Test)</h1>
+<h1>Anki EDN Installer &amp; Assistant</h1>
 
-<div style="background-color: #fdf2f2; border: 1px solid #f8b4b4; padding: 12px 16px; margin-bottom: 20px; border-radius: 4px; color: #9b1c1c; font-size: 13px; line-height: 1.5;">
-  <strong style="text-transform: uppercase; letter-spacing: 0.5px;">Avertissement - Version de Test (BETA) :</strong><br>
-  Cet add-on est un module d'integration et d'automatisation avance en version de test. Il modifie directement les preferences de synchronisation, l'organisation des paquets et la protection des champs de votre collection Anki.
-</div>
+<p><b>L'extension tout-en-un pour installer, configurer, personnaliser et utiliser le paquet Anki EDN au quotidien sans réglage complexe.</b></p>
 
-<h2>Risques Encourus &amp; Precautions Imperatives</h2>
-<ul>
-  <li><b>Modification automatique des preferences de profil :</b> L'assistant de configuration ajuste de facon globale vos options AnkiWeb (synchronisation a l'ouverture/fermeture, medias) et vos reglages AnkiCollab. Verifiez vos preferences apres execution.</li>
-  <li><b>Deplacement temporaire des cartes dans les paquets filtres :</b> La creation automatique de paquets filtres hierarchiques par matiere et par item extrait temporairement vos cartes de leurs paquets parents. Avant toute synchronisation majeure ou desinstallation, utilisez l'action <i>Vider les paquets filtres</i> (<code>Ctrl + Alt + E</code>).</li>
-  <li><b>Protection des champs et modifications de structure :</b> Le module de protection preserve vos annotations personnelles lors des synchronisations collaboratives. Si les noms des champs sont renommes dans un type de note, les regles doivent etre revalidees dans les options.</li>
-  <li><b>Precaution obligatoire :</b> Creez imperativement un point de sauvegarde complet (<b>Fichier &gt; Exporter &gt; Paquet de collection Anki .colpkg avec medias inclus</b>) avant d'executer l'assistant ou de manipuler les paquets filtres en masse.</li>
-</ul>
+<p>Elle déploie automatiquement l'environnement Anki EDN (5 greffons essentiels, abonnement AnkiCollab, préréglage FSRS à 88&nbsp;%, suspension initiale et réparation des identifiants NID) et fournit vos outils quotidiens de révision et de protection.</p>
 
 <hr>
 
-<h2>Fonctionnalites Utiles</h2>
+<h2>Démarrage rapide en 30 secondes</h2>
+<ol>
+  <li>Après l'installation (code <code>1167004460</code>), redémarrez Anki : l'assistant vous guide étape par étape.</li>
+  <li>Appuyez sur <code>Ctrl + Alt + U</code> (ou cliquez sur <b>Débloquer un item étudié</b> sur l'écran d'accueil) pour libérer votre premier item selon votre palier.</li>
+  <li>Ouvrez <code>Anki EDN &gt; Paramètres EDN...</code> pour personnaliser l'affichage des cartes, les drapeaux virtuels et la protection automatique.</li>
+</ol>
+
+<hr>
+
+<h2>Toutes les fonctionnalités (guide complet)</h2>
+
+<h3>1. Assistant d'installation guidé &amp; suivi post-mise à jour</h3>
 <ul>
-  <li><b>Assistant d'Installation Complet :</b> Synchronise AnkiWeb au prealable, installe automatiquement les extensions requises en 1 clic (dont EDN Stat <code>1674438508</code>), abonne automatiquement le profil sur AnkiCollab des la connexion et configure le prereglage recommande (FSRS 88 %, 50 nouvelles cartes/jour, seuil sangsue a 12 echecs avec suspension automatique).</li>
-  <li><b>Suivi Post-Mise a Jour :</b> Detecte apres chaque mise a jour du paquet les nouvelles cartes suspendues dans les items deja travailles (<code>EDN::item-*</code>) ainsi que les cartes apprises modifiees (<code>tag:MAJ::*</code>).</li>
-  <li><b>Reparation et Alignement NID Integres :</b> Verifie et retablit automatiquement les identifiants uniques de notes (NID) des la fin du telechargement du paquet sur AnkiCollab pour assurer le fonctionnement immediat des liens bidirectionnels, sans necessiter d'extension supplementaire. Disponible egalement a la fin de l'onglet Addons et Outils des preferences.</li>
-  <li><b>Protection Active des Champs Utilisateur :</b> Empeche AnkiCollab d'ecraser vos remarques personnelles lors de l'incorporation des mises a jour collaboratives.</li>
-  <li><b>Deblocage Progressif d'Item Etudie &amp; Tri Scaffolding :</b> Bouton dedie sur l'ecran d'accueil d'Anki et dans le generateur de paquets filtres (<code>Ctrl + Alt + U</code>). Recherchez un item par numero ou intitule, choisissez entre 3 modes (<i>Essentiel : Cartes Sommaires + Rang A</i>, <i>Rang A complet</i>, <i>Item complet : Rang A + Rang B</i>), ordonnez automatiquement vos nouvelles cartes en tete de file (Sommaire -&gt; Definitions et Semiologie -&gt; Examens complementaires -&gt; Therapeutique et Scores) et passez-les si souhaite en apprentissage immediat (<i>Learn Now</i>) dans le bon ordre.</li>
-  <li><b>Generateur Hierarchique de Paquets Filtres &amp; Deck ECOS :</b> Construit en quelques secondes l'arbre complet des paquets de revision par specialite et par item officiel EDN (367 items couverts), ainsi que la generation dediee du paquet filtre ECOS regroupant l'ensemble des Situations de Depart (balises EDN::SDD).</li>
-  <li><b>Outils de Revision et d'Edition :</b> Guide redactionnel et puces, importateur de symboles medicaux, infobulles natives au survol des symboles et abreviations pendant la revision, ajout d'etiquette a la volee (transfere et optimise dans l'add-on Lier les cartes), reglages visuels des cartes et rappel mensuel d'optimisation FSRS.</li>
-  <li><b>Raccourcis de Productivite :</b>
+  <li><b>Synchronisation AnkiWeb préalable</b> : sécurise votre collection avant d'appliquer les réglages.</li>
+  <li><b>Installation automatique en 1 clic</b> des 5 greffons essentiels : <i>AnkiCollab</i> (<code>1957538407</code>), <i>Lier les Cartes</i> (<code>445658251</code>), <i>EDN Stat</i> (<code>1674438508</code>), <i>BetterSearch</i> (<code>1052724801</code>), <i>Symbols As You Type</i> (<code>2040501954</code>).</li>
+  <li><b>Abonnement AnkiCollab automatique</b> : détecte votre connexion et prépare le code de partage officiel (<code>mango-may-georgia-eleven-moon-orange</code>).</li>
+  <li><b>Préréglage « Anki EDN »</b> : 50 nouvelles cartes/jour, révisions illimitées (9999), FSRS activé (rétention cible 88&nbsp;%), enfouissement des cartes sœurs et seuil sangsue (Leech) à 12 échecs avec suspension automatique.</li>
+  <li><b>Réparation et alignement NID intégrés</b> : rétablit automatiquement les identifiants des cartes liées dès la fin du téléchargement sans perdre vos intervalles FSRS.</li>
+  <li><b>Suivi post-mise à jour</b> : après une synchronisation, détecte les nouvelles cartes suspendues dans vos items déjà travaillés (<code>EDN::item-*</code>) ainsi que les cartes apprises modifiées (<code>tag:MAJ::*</code>).</li>
+</ul>
+
+<h3>2. Déblocage progressif d'un item étudié (<code>Ctrl + Alt + U</code>)</h3>
+<ul>
+  <li>Accessible depuis l'écran d'accueil d'Anki, le menu <b>Anki EDN</b>, le générateur de paquets filtrés ou via <code>Ctrl + Alt + U</code>.</li>
+  <li><b>Recherche rapide</b> par numéro ou intitulé d'item (ex. <code>145</code> ou <code>Endocardite</code>).</li>
+  <li><b>3 paliers progressifs</b> : <i>Essentiel (Cartes Sommaires + Rang A)</i>, <i>Rang A complet</i>, <i>Item complet (Rang A + Rang B)</i>.</li>
+  <li><b>Tri intelligent</b> : ordonne les nouvelles cartes dans un ordre logique (<i>Sommaire → Définitions &amp; Sémiologie → Examens complémentaires → Thérapeutique &amp; Scores</i>).</li>
+  <li><b>Apprentissage immédiat (Learn Now)</b> : option pour placer directement les cartes débloquées en file d'apprentissage immédiat.</li>
+  <li><b>Mode « Trier sans débloquer » / « Learn Now sans débloquer »</b> : réordonne (et lance si souhaité) les nouvelles cartes déjà désuspendues d'un item, sans débloquer de nouvelles cartes.</li>
+</ul>
+
+<h3>3. Générateur hiérarchique de paquets filtrés &amp; Deck ECOS (<code>Ctrl + Alt + F</code>)</h3>
+<ul>
+  <li>Navigation dans les <b>367 items EDN</b> par spécialité et par item, plus un onglet dédié aux <b>ECOS (<code>EDN::SDD</code>)</b>.</li>
+  <li><b>Portée configurable</b> : <i>Volet matière de l'item seul (Recommandé)</i> vs <i>Item complet (toutes les cartes de l'item)</i>, avec réglage du <b>seuil minimal de rattachement matière (%)</b>.</li>
+  <li><b>Options rapides</b> : filtre <i>Sélection uniquement</i> avec ordonnancement prioritaire des matières de haut en bas (glisser-déposer ou boutons <i>Monter</i> / <i>Descendre</i>) pour maîtriser l'attribution des cartes multi-taggées, case <i>Rééchelonner selon les réponses (FSRS actif)</i>, bouton <b>Générer le Deck ECOS</b>, bouton <b>Supprimer l'arborescence</b>.</li>
+  <li><b>Actions sur l'écran d'aperçu d'un paquet filtré</b> : boutons rapides <i>Voir dans l'explorateur</i>, <i>Dé-suspendre rangs A</i> et <i>Dé-suspendre tout</i>.</li>
+  <li><b>Révision ordonnée (item par item, facilité décroissante)</b> : quantifie chaque item globalement tout en triant au sein de l'item (<i>Généralités</i> puis sous-items), préserve <code>Ctrl + Z</code> sans saut involontaire, et permet de passer un item (<code>Alt + Droite</code>) ou une matière (<code>Alt + Maj + Droite</code>) via le menu contextuel en révision (avec indication du raccourci actif) ou l'écran d'aperçu en pause.</li>
+</ul>
+
+<h3>4. Protection des champs &amp; menus contextuels</h3>
+<ul>
+  <li><b>Protection automatique des champs modifiés</b> : ajoute <code>AnkiCollab_Protect::&lt;Nom_du_champ&gt;</code> dès que vous modifiez un champ localement (bouton <b>Protéger maintenant les champs modifiés</b> pour un scan immédiat).</li>
+  <li><b>Actions clic droit (Explorateur &amp; Révision)</b> :
     <ul>
-      <li><code>Ctrl + Alt + U</code> : Debloquer un item etudie (modes progressifs et tri Scaffolding).</li>
-      <li><code>Ctrl + Alt + F</code> : Ouvrir le generateur de paquets filtres.</li>
-      <li><code>Ctrl + Alt + R</code> : Regenerer l'ensemble des paquets filtres EDN.</li>
-      <li><code>Ctrl + Alt + E</code> : Vider instantanement les paquets filtres (restitue toutes les cartes a leurs paquets d'origine).</li>
+      <li><i>Anki EDN : Protéger les champs de ces cartes</i> (dans l'explorateur) ;</li>
+      <li><i>Anki EDN : Accepter les mises à jour du paquet pour ces cartes</i> (dans l'explorateur et en révision) pour lever la protection et recevoir à nouveau les corrections officielles.</li>
     </ul>
   </li>
-  <li><b>Menu Centralise Anki EDN :</b> Regroupe l'integralite des fonctionnalites, diagnostics et parametres du cursus au sein d'une entree sobre dans la barre de menu.</li>
+</ul>
+
+<h3>5. Paramètres EDN (3 onglets) &amp; Personnalisation des cartes</h3>
+<ul>
+  <li><b>Addons et Outils</b> : gestionnaire des greffons essentiels et recommandés (installation/activation en 1 clic), import conservateur de <code>raccourcis.csv</code> dans <i>Symbols As You Type</i> (préserve vos raccourcis personnels), gestion multi-fenêtres indépendante (<i>Navigateur</i>, <i>Ajouter</i>, <i>Édition en cours</i>), rappel FSRS adaptatif (3 semaines après mise à jour, 1 semaine si déjà optimal, report à 3 jours ou marquer comme optimisé), guide puces automatique dans <i>Verso</i>/<i>Description</i> vides.</li>
+  <li><b>Réglages Cartes</b> : barre latérale de rang personnalisable en RGB (A/B/C), pictogrammes de spécialité (PC/mobile), étoiles « tombé » (jusqu'à 3 étoiles avec infobulle des annales, PC/mobile), infobulles natives au survol des symboles et abréviations (<code>☐</code>, <code>◊</code>, <code>PDCB</code>...), encadrement par drapeaux, drapeaux virtuels personnalisables (nouvelles cartes, suspendues, Leech après N échecs — défaut 7), double drapeau (50&nbsp;% virtuel / 50&nbsp;% réel en révision et dans les aperçus), formatage visuel automatique (sauts de ligne, majuscules, nettoyage au copier-coller).</li>
+  <li><b>Lier les cartes</b> : lien miroir au collage de NID, description contextuelle intelligente, suggestions automatiques et masquage à la carte des sections secondaires en miniature.</li>
+  <li><b>Stabilité</b> : garde-fous anti-freeze, protection des dialogues <i>Ajouter</i> bloqués et gestion propre de la touche <code>Échap</code>.</li>
 </ul>
 
 <hr>
 
-<h2>Compatibilite</h2>
+<h2>Raccourcis clavier</h2>
+<table>
+  <tr><th>Raccourci</th><th>Action</th></tr>
+  <tr><td><code>Ctrl + Alt + U</code></td><td>Débloquer un item étudié (Tri intelligent &amp; Learn Now)</td></tr>
+  <tr><td><code>Ctrl + Alt + F</code></td><td>Ouvrir le générateur hiérarchique de paquets filtrés EDN</td></tr>
+  <tr><td><code>Ctrl + Alt + R</code></td><td>Régénérer tous les paquets filtrés EDN</td></tr>
+  <tr><td><code>Ctrl + Alt + E</code></td><td>Vider tous les paquets filtrés EDN (restitue les cartes dans <code>Anki EDN</code>)</td></tr>
+  <tr><td><code>Alt + Droite</code></td><td>Passer l'item courant en révision ordonnée (Révision)</td></tr>
+  <tr><td><code>Alt + Maj + Droite</code></td><td>Passer la matière courante en révision ordonnée (Révision)</td></tr>
+</table>
+
+<hr>
+
+<h2>Dépannage express</h2>
 <ul>
-  <li>Anki 23.10+, Anki 24.x, Anki 25.x+</li>
-  <li>Environnements Qt6 (PyQt6) sous Windows, macOS et Linux</li>
-  <li>Coordonne nativement la suite EDN : Lier les cartes, EDN Stats, AnkiCollab</li>
+  <li><b>Avant toute synchronisation majeure ou désinstallation</b> : videz vos paquets filtrés avec <code>Ctrl + Alt + E</code>.</li>
+  <li><b>Réappliquer les réglages du tutoriel</b> : cliquez sur <code>Anki EDN &gt; Rétablir les réglages du tuto...</code> (vos cartes apprises ne sont jamais resuspendues).</li>
+  <li><b>Sauvegarde recommandée</b> : faites une sauvegarde (<code>Fichier &gt; Créer une sauvegarde</code>) avant toute manipulation massive.</li>
 </ul>
 
-<hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;">
+<hr>
 
-<h2>Credits</h2>
-<p style="font-size: 13px; color: #475569; line-height: 1.6;">
-  <b>Author &amp; Maintainer :</b> Angelo Marcis (<a href="https://github.com/Ficello" style="color: #2563eb; text-decoration: none;">GitHub</a>)<br>
-  <b>Source Code Repository :</b> <a href="https://github.com/Ficello/Anki_EDN_Installer" style="color: #2563eb; text-decoration: none;">github.com/Ficello/Anki_EDN_Installer</a>
-</p>
+<h2>Compatibilité &amp; Crédits</h2>
+<ul>
+  <li><b>Anki</b> : 23.10+, 24.x, 25.x+ (Qt6, Windows / macOS / Linux).</li>
+  <li><b>Auteur &amp; Mainteneur</b> : Angelo Marcis (<a href="https://github.com/Ficello">GitHub</a>) — <a href="https://github.com/Ficello/Anki_EDN_Installer">Code source</a> — <a href="https://c2su.github.io/Anki_EDN/">Site Anki EDN</a>.</li>
+</ul>

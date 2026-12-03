@@ -24,8 +24,12 @@ from Anki_EDN_Installer.editor_bullet_guide import (
     is_cloze_note,
     is_edn_notetype_for_bullets,
     is_field_empty,
+    strip_empty_list_items,
     apply_initial_bullet_to_note,
     clean_empty_bullets_from_note,
+    _on_editor_set_note,
+    _on_editor_load_note,
+    _on_editor_will_load_note,
     _on_add_cards_will_add_note,
     BULLET_TARGET_FIELDS,
     DEFAULT_INITIAL_BULLET,
@@ -221,6 +225,120 @@ def test_on_add_cards_will_add_note_anki_filter_signature():
     result3 = _on_add_cards_will_add_note(None, note_media)
     assert result3 is None
     assert note_media["Verso"] == '<img src="radio.png">'
+
+
+def test_apply_initial_bullet_does_not_overwrite_existing_list():
+    """Existing <ul>/<ol>/<li> markup (even empty) must never be overwritten."""
+    note_populated = DummyNote(
+        "Basique-EDN-Picat-8b691",
+        {"Recto": "Q", "Verso": "<ul><li>CAR-T cells</li><li>IL-2</li></ul>"}
+    )
+    assert apply_initial_bullet_to_note(note_populated) is False
+    assert note_populated["Verso"] == "<ul><li>CAR-T cells</li><li>IL-2</li></ul>"
+
+    note_empty_ol = DummyNote(
+        "Basique-EDN-Picat-8b691",
+        {"Recto": "Q", "Verso": "<ol><li><br></li></ol>"}
+    )
+    assert apply_initial_bullet_to_note(note_empty_ol) is False
+    assert note_empty_ol["Verso"] == "<ol><li><br></li></ol>"
+
+
+def test_repeated_load_note_does_not_reinsert_bullet_after_user_clears():
+    """Calling _on_editor_load_note again on the same Note must not re-insert a cleared bullet."""
+    editor = MagicMock()
+    editor.addMode = True
+    editor._edn_bullet_init_note_ref = None
+    editor._edn_bullet_init_note_id = None
+
+    note = DummyNote("Basique-EDN-Picat-8b691", {"Recto": "Question", "Verso": ""})
+    editor.note = note
+
+    with patch("Anki_EDN_Installer.editor_bullet_guide.is_bullet_guide_enabled", return_value=True):
+        _on_editor_set_note(editor, note)
+        assert note["Verso"] == DEFAULT_INITIAL_BULLET
+
+        # User intentionally clears the Verso field
+        note["Verso"] = ""
+
+        # Editor reloads the same note instance (e.g. after focus/save/update)
+        _on_editor_load_note(editor)
+        assert note["Verso"] == ""
+
+
+def test_notetype_switch_to_cloze_cleans_stray_empty_bullet():
+    """Switching from Basique to Texte à trous (Cloze) in addMode cleans stray empty bullets."""
+    editor = MagicMock()
+    editor.addMode = True
+    editor._edn_bullet_init_note_ref = None
+    editor._edn_bullet_init_note_id = None
+
+    # Simulate Anki's on_notetype_change copying Verso's empty bullet into Cloze's Infos supplémentaires
+    cloze_note = DummyNote(
+        "Texte à trous-EDN-Picat-918aa",
+        {"Texte": "{{c1::Test}}", "Infos supplémentaires": "<ul><li><br></li></ul>"},
+        tags=["EDN::Item"],
+    )
+    editor.note = cloze_note
+
+    with patch("Anki_EDN_Installer.editor_bullet_guide.is_bullet_guide_enabled", return_value=True):
+        _on_editor_load_note(editor)
+        assert cloze_note["Infos supplémentaires"] == ""
+
+
+def test_strip_empty_list_items_and_clean_ghost_bullets():
+    """Ghost empty <li></li> and leading/trailing empty <li><br></li> are stripped on save."""
+    # Exact pattern seen in session s_10153b at 14:34:58
+    ghost_html = "<ul><li></li><li>CAR-T cells</li><li>IL-2</li></ul>"
+    assert strip_empty_list_items(ghost_html) == "<ul><li>CAR-T cells</li><li>IL-2</li></ul>"
+
+    # Leading & trailing empty <li><br></li>
+    br_html = "<ul><li><br></li><li>Item 1</li><li>&nbsp;</li></ul>"
+    assert strip_empty_list_items(br_html) == "<ul><li>Item 1</li></ul>"
+
+    # Nested list inside a non-empty parent <li> must be preserved
+    nested_html = "<ul><li>Médicaments<ul><li>CAR-T cells</li><li>IL-2</li></ul></li></ul>"
+    assert strip_empty_list_items(nested_html) == nested_html
+
+    # Media, <kbd> links, and '<' math comparisons must be preserved
+    media_kbd_html = '<ul><li><img src="x.png"></li><li><kbd class="clickable_cards">123</kbd></li><li>Ratio < 1.2</li></ul>'
+    assert strip_empty_list_items(media_kbd_html) == media_kbd_html
+
+    # Integration with clean_empty_bullets_from_note
+    note = DummyNote(
+        "Basique-EDN-Picat-8b691",
+        {"Recto": "Q", "Verso": "<ul><li></li><li>CAR-T cells</li><li>IL-2</li></ul>"},
+    )
+    assert clean_empty_bullets_from_note(note) is True
+    assert note["Verso"] == "<ul><li>CAR-T cells</li><li>IL-2</li></ul>"
+
+
+def test_editor_will_load_note_js_guards():
+    """Verify JS injection respects addMode, Cloze exclusion, Shadow DOM, and avoids click/focusin."""
+    ed_browser = MagicMock()
+    ed_browser.addMode = False
+    n_basic = DummyNote("Basique-EDN-Picat-8b691", {"Recto": "", "Verso": ""})
+    n_cloze = DummyNote("Texte à trous-EDN-Picat-918aa", {"Texte": "", "Infos supplémentaires": ""})
+
+    with patch("Anki_EDN_Installer.editor_bullet_guide.is_bullet_guide_enabled", return_value=True):
+        # 1. Browser / EditCurrent (addMode=False): resets target indices, no insertUnorderedList
+        js_browser = _on_editor_will_load_note("/*base*/", n_basic, ed_browser)
+        assert "window._ednBulletTargetIndices=[];" in js_browser
+        assert "insertUnorderedList" not in js_browser
+
+        # 2. AddCards + Cloze: resets target indices, no insertUnorderedList
+        ed_add = MagicMock()
+        ed_add.addMode = True
+        js_cloze = _on_editor_will_load_note("/*base*/", n_cloze, ed_add)
+        assert "window._ednBulletTargetIndices=[];" in js_cloze
+        assert "insertUnorderedList" not in js_cloze
+
+        # 3. AddCards + EDN Basique: Shadow-DOM-aware, focus-only (no click or container focusin)
+        js_add = _on_editor_will_load_note("/*base*/", n_basic, ed_add)
+        assert "shadowRoot" in js_add
+        assert "insertUnorderedList" in js_add
+        assert 'container.addEventListener("focusin"' not in js_add
+        assert 'editable.addEventListener("click"' not in js_add
 
 
 # =============================================================================

@@ -1,34 +1,16 @@
 {
-  "selected_specs": [
-    "Néphrologie"
-  ],
-  "selected_items": {
-    "Néphrologie": [
-      "EDN::item-201-Transplantation",
-      "EDN::item-257-Œdèmes",
-      "EDN::item-258-Élévation-créatinine",
-      "EDN::item-259-Protéinurie",
-      "EDN::item-260-Hématurie",
-      "EDN::item-261-Néphropathies-glomérulaires",
-      "EDN::item-262-Néphropathies-interstitielles-chroniques",
-      "EDN::item-263-Néphropathies-vasculaires",
-      "EDN::item-264-Insuffisance-rénale-chronique",
-      "EDN::item-265-Lithiase-urinaire",
-      "EDN::item-266-Polykystose-rénale",
-      "EDN::item-267-Trouble-hydro-électrolytique-acido-basique",
-      "EDN::item-268-Hypercalcémie",
-      "EDN::item-311-Tumeurs-reins",
-      "EDN::item-348-Insuffisance-rénale-aiguë"
-    ]
-  },
-  "fully_checked_specs": [
-    "Néphrologie"
-  ],
   "threshold": 40,
-  "scope": "item_complet",
+  "scope": "volet_matiere",
   "card_filter": "due_only",
   "rank_filter": "all",
   "order": "inherit",
   "resched": true,
-  "filter_only_selected": false
+  "filter_only_selected": false,
+  "sort_items_by_cards": false,
+  "ordered_notify_item_change": true,
+  "ordered_ignore_subdecks": true,
+  "selected_specs": [],
+  "selected_items": {},
+  "fully_checked_specs": [],
+  "specialty_priority_order": []
 }

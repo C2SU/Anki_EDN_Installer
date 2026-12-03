@@ -31,6 +31,7 @@ DEFAULT_PREFS = {
     "showSpecialtyIconMobile": False,
     "showTombeStars": True,
     "showTombeStarsMobile": False,
+    "maxTombeStars": 3,
     "showFlagBorders": True,
     "virtualBlueFlagForNewCards": False,
     "virtualBlueFlagForNewCardsMobile": False,
@@ -134,6 +135,11 @@ ABBR_TOOLTIPS_MAP = {
     "IC": "Insuffisance cardiaque / Intervalle de confiance",
     "CPAM": "Caisse primaire d'assurance maladie",
     "SST": "Service de Santé au Travail",
+    "APA": "Allocation personnalisée d'autonomie",
+    "PBR": "Ponction biopsie rénale",
+    "SHU": "Syndrome hémolytique et urémique",
+    "AT/MP": "Accident du travail / Maladie professionnelle",
+    "SBAU": "Syndrome du bas appareil urinaire",
 }
 
 
@@ -645,7 +651,7 @@ class CardStylesDialog(QDialog):
         self.cb_tombe_stars.setChecked(self.prefs.get("showTombeStars", True))
         self.cb_tombe_stars.setToolTip(
             "Affiche en haut à gauche des cartes (recto et verso) autant d'étoiles que d'occurrences\n"
-            "d'annales où la carte est tombée (tag tombé::X-fois, maximum 3 ; sources dans Références)."
+            "d'annales où la carte est tombée (tag tombé::X-fois ; nombre maximal configurable, 3 par défaut ; sources dans Références)."
         )
         layout.addWidget(self.cb_tombe_stars)
 
@@ -655,6 +661,31 @@ class CardStylesDialog(QDialog):
             "Affiche les étoiles « tombé » en haut à gauche des cartes lorsque vous révisez sur mobile."
         )
         layout.addWidget(self.cb_tombe_stars_mobile)
+
+        max_stars_row = QHBoxLayout()
+        max_stars_row.setContentsMargins(20, 0, 0, 0)
+        max_stars_label = QLabel("Nombre maximal d'étoiles affichées :")
+        self.spin_max_tombe_stars = QSpinBox()
+        self.spin_max_tombe_stars.setRange(1, 20)
+        self.spin_max_tombe_stars.setValue(int(self.prefs.get("maxTombeStars", 3)))
+        self.spin_max_tombe_stars.setSuffix(" ★")
+        self.spin_max_tombe_stars.setMaximumWidth(80)
+        self.spin_max_tombe_stars.setToolTip(
+            "Nombre maximal d'étoiles « tombé » affichées en haut à gauche des cartes (3 par défaut)."
+        )
+        max_stars_row.addWidget(max_stars_label)
+        max_stars_row.addWidget(self.spin_max_tombe_stars)
+        max_stars_row.addStretch()
+        layout.addLayout(max_stars_row)
+
+        def _update_tombe_stars_state():
+            self.spin_max_tombe_stars.setEnabled(
+                self.cb_tombe_stars.isChecked() or self.cb_tombe_stars_mobile.isChecked()
+            )
+
+        self.cb_tombe_stars.stateChanged.connect(lambda _s: _update_tombe_stars_state())
+        self.cb_tombe_stars_mobile.stateChanged.connect(lambda _s: _update_tombe_stars_state())
+        _update_tombe_stars_state()
 
         layout.addSpacing(8)
 
@@ -863,6 +894,7 @@ class CardStylesDialog(QDialog):
         self.prefs["showSpecialtyIconMobile"] = self.cb_icons_mobile.isChecked()
         self.prefs["showTombeStars"] = self.cb_tombe_stars.isChecked()
         self.prefs["showTombeStarsMobile"] = self.cb_tombe_stars_mobile.isChecked()
+        self.prefs["maxTombeStars"] = self.spin_max_tombe_stars.value()
         self.prefs["showFlagBorders"]   = self.cb_flags.isChecked()
         self.prefs["virtualBlueFlagForNewCards"] = self.cb_virtual_flag.isChecked()
         self.prefs["virtual_flag_color_new"] = self.combo_flag_new.currentData()
