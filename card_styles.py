@@ -139,7 +139,390 @@ ABBR_TOOLTIPS_MAP = {
     "PBR": "Ponction biopsie rénale",
     "SHU": "Syndrome hémolytique et urémique",
     "AT/MP": "Accident du travail / Maladie professionnelle",
-    "SBAU": "Syndrome du bas appareil urinaire",
+    "SBAU": "Symptômes du bas appareil urinaire",
+    "HIC": "Hyperhydratation intracellulaire",
+    "DEC": "Déshydratation extracellulaire",
+    "VEC": "Volume extracellulaire",
+    "ISRS": "Inhibiteur sélectif de la recapture de la sérotonine",
+    "IRSNA": "Inhibiteur de la recapture de la sérotonine et de la noradrénaline",
+    # Ajouts demandés
+    "CTAP": "Cervico-thoraco-abdomino-pelvien",
+    "PNA": "Pyélonéphrite aiguë",
+    "MdV": "Mode de vie",
+    "MDV": "Mode de vie",
+    # Imagerie & Examens complémentaires
+    "IRM": "Imagerie par résonance magnétique",
+    "aIRM": "Angio-IRM",
+    "TDM": "Tomodensitométrie (scanner)",
+    "TAP": "Thoraco-abdomino-pelvien",
+    "ECG": "Électrocardiogramme",
+    "ENMG": "Électroneuromyogramme",
+    "ETT": "Échographie transthoracique",
+    "ETO": "Échographie transœsophagienne",
+    "EEG": "Électroencéphalogramme",
+    "TEP": "Tomographie par émission de positons",
+    "EFR": "Épreuves fonctionnelles respiratoires",
+    "OCT": "Tomographie par cohérence optique",
+    "PL": "Ponction lombaire",
+    "LBA": "Lavage broncho-alvéolaire",
+    "MAPA": "Mesure ambulatoire de la pression artérielle",
+    "FO": "Fond d'œil",
+    "TR": "Toucher rectal",
+    "IDR": "Intradermoréaction (à la tuberculine)",
+    "EPP": "Électrophorèse des protéines plasmatiques",
+    # Cardiologie & Vasculaire
+    "HTA": "Hypertension artérielle",
+    "FdRCV": "Facteur(s) de risque cardiovasculaire",
+    "FDRCV": "Facteur(s) de risque cardiovasculaire",
+    "AVK": "Antivitamine K",
+    "AOD": "Anticoagulant oral direct",
+    "HBPM": "Héparine de bas poids moléculaire",
+    "HNF": "Héparine non fractionnée",
+    "IEC": "Inhibiteur de l'enzyme de conversion",
+    "ARA2": "Antagoniste des récepteurs de l'angiotensine 2",
+    "FA": "Fibrillation atriale",
+    "BAV": "Bloc atrio-ventriculaire / Baisse d'acuité visuelle",
+    "AOMI": "Artériopathie oblitérante des membres inférieurs",
+    "MTEV": "Maladie thromboembolique veineuse",
+    "TVP": "Thrombose veineuse profonde",
+    "EP": "Embolie pulmonaire",
+    "SCA": "Syndrome coronarien aigu",
+    "STEMI": "Syndrome coronarien aigu avec sus-décalage du ST",
+    "NSTEMI": "Syndrome coronarien aigu sans sus-décalage du ST",
+    "IDM": "Infarctus du myocarde",
+    "OAP": "Œdème aigu du poumon",
+    "FEVG": "Fraction d'éjection du ventricule gauche",
+    "VG": "Ventricule gauche",
+    "FC": "Fréquence cardiaque",
+    "PAM": "Pression artérielle moyenne",
+    "PAD": "Pression artérielle diastolique",
+    "PAs": "Pression artérielle systolique",
+    "ACR": "Arrêt cardiorespiratoire",
+    "IPS": "Index de pression systolique",
+    "SRAA": "Système rénine-angiotensine-aldostérone",
+    "EI": "Endocardite infectieuse / Effet indésirable",
+    "HTAP": "Hypertension artérielle pulmonaire",
+    "HTP": "Hypertension pulmonaire / Hypertension portale",
+    # Neurologie & Psychiatrie
+    "AVC": "Accident vasculaire cérébral",
+    "AIT": "Accident ischémique transitoire",
+    "LCS": "Liquide cérébrospinal",
+    "ROT": "Réflexes ostéotendineux",
+    "SEP": "Sclérose en plaques",
+    "SNC": "Système nerveux central",
+    "ACSOS": "Agressions cérébrales secondaires d'origine systémique",
+    "PTSD": "Trouble de stress post-traumatique",
+    "TCA": "Trouble des conduites alimentaires / Temps de céphaline activée",
+    "TCC": "Thérapie cognitivo-comportementale",
+    "EDC": "Épisode dépressif caractérisé",
+    "TDAH": "Trouble déficit de l'attention avec ou sans hyperactivité",
+    # Pneumologie & Réanimation
+    "BPCO": "Bronchopneumopathie chronique obstructive",
+    "SAHOS": "Syndrome d'apnées-hypopnées obstructives du sommeil",
+    "IAH": "Index d'apnées-hypopnées",
+    "SDRA": "Syndrome de détresse respiratoire aiguë",
+    "VNI": "Ventilation non invasive",
+    "VEMS": "Volume expiratoire maximal par seconde",
+    "TVO": "Trouble ventilatoire obstructif",
+    "BDLA": "Bronchodilatateur de longue durée d'action",
+    "SpO2": "Saturation pulsée en oxygène",
+    "PaO2": "Pression artérielle en oxygène",
+    "PAC": "Pneumopathie aiguë communautaire",
+    # Infectiologie & Immunologie
+    "ATB": "Antibiotique / Antibiothérapie",
+    "VIH": "Virus de l'immunodéficience humaine",
+    "SIDA": "Syndrome d'immunodéficience acquise",
+    "PCR": "Réaction en chaîne par polymérase",
+    "C3G": "Céphalosporine de 3e génération",
+    "HPV": "Papillomavirus humain",
+    "EBV": "Virus d'Epstein-Barr",
+    "HSV": "Virus herpès simplex",
+    "VZV": "Virus varicelle-zona",
+    "VRS": "Virus respiratoire syncytial",
+    "VHA": "Virus de l'hépatite A",
+    "IST": "Infection sexuellement transmissible",
+    "TIAC": "Toxi-infection alimentaire collective",
+    "BGN": "Bacille à Gram négatif",
+    "BCG": "Bacille de Calmette et Guérin",
+    "ROR": "Rougeole - Oreillons - Rubéole",
+    "ANCA": "Anticorps anticytoplasme des polynucléaires neutrophiles",
+    "SAPL": "Syndrome des antiphospholipides",
+    "FAN": "Facteurs antinucléaires",
+    "DRESS": "Drug Reaction with Eosinophilia and Systemic Symptoms",
+    # Néphrologie, Urologie & Gynéco-Obstétrique
+    "DFG": "Débit de filtration glomérulaire",
+    "MRC": "Maladie rénale chronique",
+    "IRA": "Insuffisance rénale aiguë",
+    "RAU": "Rétention aiguë d'urine",
+    "IU": "Infection urinaire",
+    "TVNIM": "Tumeur de vessie n'infiltrant pas le muscle",
+    "PKRAD": "Polykystose rénale autosomique dominante",
+    "PSA": "Antigène spécifique de la prostate",
+    "SIADH": "Syndrome de sécrétion inappropriée d'ADH",
+    "IVG": "Interruption volontaire de grossesse",
+    "DIU": "Dispositif intra-utérin",
+    "GEU": "Grossesse extra-utérine",
+    "RCIU": "Retard de croissance intra-utérin",
+    "hCG": "Hormone chorionique gonadotrope",
+    "OGE": "Organes génitaux externes",
+    # Endocrinologie, Biologie & Hématologie
+    "TSH": "Thyréostimuline (Thyroid Stimulating Hormone)",
+    "FSH": "Hormone folliculo-stimulante",
+    "LH": "Hormone lutéinisante",
+    "ADH": "Hormone antidiurétique (vasopressine)",
+    "PTH": "Parathormone",
+    "HbA1c": "Hémoglobine glyquée",
+    "LDL": "Low Density Lipoprotein (cholestérol LDL)",
+    "LDL-C": "Cholestérol LDL",
+    "IMC": "Indice de masse corporelle",
+    "CIVD": "Coagulation intravasculaire disséminée",
+    "MAT": "Microangiopathie thrombotique",
+    "TP": "Taux de prothrombine",
+    "INR": "International Normalized Ratio",
+    "RAI": "Recherche d'agglutinines irrégulières",
+    "CGR": "Culot globulaire rouge",
+    "LDH": "Lactate déshydrogénase",
+    "CPK": "Créatine phosphokinase",
+    "ALAT": "Alanine aminotransférase",
+    "BNP": "Peptide natriurétique de type B",
+    "CST": "Coefficient de saturation de la transferrine",
+    # Hépato-Gastro, Ophtalmologie, ORL & Santé Publique
+    "RGO": "Reflux gastro-œsophagien",
+    "IPP": "Inhibiteur de la pompe à protons",
+    "ORL": "Oto-rhino-laryngologie",
+    "DMLA": "Dégénérescence maculaire liée à l'âge",
+    "OACR": "Occlusion de l'artère centrale de la rétine",
+    "OVCR": "Occlusion de la veine centrale de la rétine",
+    "AEG": "Altération de l'état général",
+    "TTT": "Traitement",
+    "CAT": "Conduite à tenir",
+    "IVSE": "Intraveineux à la seringue électrique",
+    "RHD": "Règles hygiéno-diététiques",
+    "RCP": "Réunion de concertation pluridisciplinaire / Réanimation cardiopulmonaire",
+    "MTX": "Méthotrexate",
+    "MPR": "Médecine physique et de réadaptation",
+    "MDPH": "Maison départementale des personnes handicapées",
+    "OMS": "Organisation mondiale de la santé",
+    "ANSM": "Agence nationale de sécurité du médicament et des produits de santé",
+    "HAS": "Haute Autorité de santé",
+    "ARS": "Agence régionale de santé",
+    "ALD": "Affection de longue durée",
+    "SMR": "Service médical rendu",
+    "VPP": "Valeur prédictive positive",
+    "VPN": "Valeur prédictive négative",
+    # Ajouts demandés : bilan lipidique, hémato, fertilité, remboursement
+    "TG": "Triglycérides",
+    "EPO": "Érythropoïétine",
+    "AMH": "Hormone anti-müllérienne",
+    "CFA": "Compte des follicules antraux",
+    "LPPR": "Liste des produits et prestations remboursables",
+    # Ions, électrolytes & molécules (Unicode et ASCII)
+    "Ca²⁺": "Calcium ionisé (ion calcium)",
+    "Ca2+": "Calcium ionisé (ion calcium)",
+    "K⁺": "Potassium (ion potassium)",
+    "K+": "Potassium (ion potassium)",
+    "Na⁺": "Sodium (ion sodium)",
+    "Na+": "Sodium (ion sodium)",
+    "Cl⁻": "Chlore (ion chlorure)",
+    "Cl-": "Chlore (ion chlorure)",
+    "Mg²⁺": "Magnésium (ion magnésium)",
+    "Mg2+": "Magnésium (ion magnésium)",
+    "Fe²⁺": "Fer ferreux (ion fer II)",
+    "Fe2+": "Fer ferreux (ion fer II)",
+    "Fe³⁺": "Fer ferrique (ion fer III)",
+    "Fe3+": "Fer ferrique (ion fer III)",
+    "H⁺": "Proton (ion hydrogène)",
+    "H+": "Proton (ion hydrogène)",
+    "OH⁻": "Ion hydroxyde",
+    "OH-": "Ion hydroxyde",
+    "HCO₃⁻": "Bicarbonate (ion hydrogénocarbonate)",
+    "HCO3-": "Bicarbonate (ion hydrogénocarbonate)",
+    "HCO₃": "Bicarbonate",
+    "HCO3": "Bicarbonate",
+    "NH₃": "Ammoniac",
+    "NH3": "Ammoniac",
+    "NH₄⁺": "Ion ammonium",
+    "NH4+": "Ion ammonium",
+    "PO₄³⁻": "Ion phosphate",
+    "PO4": "Phosphate",
+    "NaCl": "Chlorure de sodium (sérum physiologique)",
+    "KCl": "Chlorure de potassium",
+    "NaHCO₃": "Bicarbonate de sodium",
+    "NaHCO3": "Bicarbonate de sodium",
+    "MgSO₄": "Sulfate de magnésium",
+    "MgSO4": "Sulfate de magnésium",
+    "O₂": "Dioxygène",
+    "O2": "Dioxygène",
+    "CO₂": "Dioxyde de carbone",
+    "CO2": "Dioxyde de carbone",
+    "H₂O": "Eau",
+    "H2O": "Eau",
+    "NO₂": "Dioxyde d'azote",
+    "NO2": "Dioxyde d'azote",
+    "N₂O": "Protoxyde d'azote",
+    "N2O": "Protoxyde d'azote",
+    "SpO₂": "Saturation pulsée en oxygène",
+    "PaO₂": "Pression artérielle en oxygène",
+    "PaCO₂": "Pression artérielle en dioxyde de carbone",
+    "PaCO2": "Pression artérielle en dioxyde de carbone",
+    "SaO₂": "Saturation artérielle en oxygène",
+    "SaO2": "Saturation artérielle en oxygène",
+    "FiO₂": "Fraction inspirée en oxygène",
+    "FiO2": "Fraction inspirée en oxygène",
+    "EtCO₂": "CO₂ de fin d'expiration (capnographie)",
+    "EtCO2": "CO₂ de fin d'expiration (capnographie)",
+    "ADN": "Acide désoxyribonucléique",
+    "ARN": "Acide ribonucléique",
+    "ATP": "Adénosine triphosphate",
+    "ADP": "Adénosine diphosphate",
+    "AMPc": "Adénosine monophosphate cyclique",
+    # Biologie, Endocrinologie & Métabolisme
+    "ASAT": "Aspartate aminotransférase",
+    "GGT": "Gamma-glutamyl transférase",
+    "PAL": "Phosphatases alcalines",
+    "VGM": "Volume globulaire moyen",
+    "TCMH": "Teneur corpusculaire moyenne en hémoglobine",
+    "CCMH": "Concentration corpusculaire moyenne en hémoglobine",
+    "HDL": "High Density Lipoprotein (cholestérol HDL)",
+    "VLDL": "Very Low Density Lipoprotein",
+    "ACTH": "Hormone corticotrope (adrénocorticotrophine)",
+    "GnRH": "Gonadolibérine (Gonadotropin-Releasing Hormone)",
+    "GH": "Hormone de croissance (Growth Hormone)",
+    "IGF-1": "Insulin-like Growth Factor 1 (somatomédine C)",
+    "PCT": "Procalcitonine",
+    "TRAK": "Anticorps anti-récepteur de la TSH",
+    "HGPO": "Hyperglycémie provoquée par voie orale",
+    "DT1": "Diabète de type 1",
+    "DT2": "Diabète de type 2",
+    "PCSK9": "Proprotéine convertase subtilisine/kexine de type 9",
+    "HFE": "Gène de l'hémochromatose héréditaire",
+    "GR": "Globules rouges (hématies)",
+    "GB": "Globules blancs (leucocytes)",
+    # Cardiologie, Pneumologie & Réanimation
+    "QRS": "Complexe QRS (dépolarisation ventriculaire sur l'ECG)",
+    "ESV": "Extrasystole ventriculaire",
+    "ESA": "Extrasystole atriale",
+    "BBG": "Bloc de branche gauche",
+    "BBD": "Bloc de branche droit",
+    "SOFA": "Sequential Organ Failure Assessment (score de défaillance d'organes)",
+    "GCS": "Glasgow Coma Scale (score de Glasgow)",
+    "NIHSS": "National Institutes of Health Stroke Scale",
+    "SAOS": "Syndrome d'apnées obstructives du sommeil",
+    "PPC": "Pression positive continue",
+    "IOT": "Intubation orotrachéale",
+    "VVP": "Voie veineuse périphérique",
+    "VVC": "Voie veineuse centrale",
+    "BDCA": "Bronchodilatateur de courte durée d'action",
+    "GOLD": "Global Initiative for Chronic Obstructive Lung Disease",
+    "FPI": "Fibrose pulmonaire idiopathique",
+    "ECBC": "Examen cytobactériologique des crachats",
+    "AAA": "Anévrisme de l'aorte abdominale",
+    "TIPS": "Shunt porto-systémique intrahépatique par voie transjugulaire",
+    # Neurologie, Ophtalmologie, Psychiatrie & Douleur
+    "FLAIR": "Fluid-Attenuated Inversion Recovery (séquence IRM)",
+    "EMG": "Électromyogramme",
+    "HSA": "Hémorragie sous-arachnoïdienne",
+    "SLA": "Sclérose latérale amyotrophique",
+    "NOIA": "Neuropathie optique ischémique antérieure",
+    "NORB": "Névrite optique rétrobulbaire",
+    "PIO": "Pression intraoculaire",
+    "LCR": "Liquide céphalorachidien",
+    "IMAO": "Inhibiteur de la monoamine oxydase",
+    "BZD": "Benzodiazépine",
+    "TOC": "Trouble obsessionnel compulsif",
+    "TSA": "Trouble du spectre de l'autisme",
+    "DSM": "Diagnostic and Statistical Manual of Mental Disorders",
+    "EVA": "Échelle visuelle analogique",
+    "SDRC": "Syndrome douloureux régional complexe",
+    "TENS": "Neurostimulation électrique transcutanée",
+    # Hématologie, Oncologie & Immunologie
+    "HLA": "Human Leukocyte Antigen (système majeur d'histocompatibilité)",
+    "TNF": "Tumor Necrosis Factor (facteur de nécrose tumorale)",
+    "VEGF": "Vascular Endothelial Growth Factor",
+    "HER2": "Human Epidermal Growth Factor Receptor 2",
+    "EGFR": "Epidermal Growth Factor Receptor",
+    "BRAF": "Proto-oncogène B-Raf",
+    "BRCA1": "Breast Cancer 1 (gène de prédisposition)",
+    "BRCA2": "Breast Cancer 2 (gène de prédisposition)",
+    "TNM": "Classification Tumor, Node, Metastasis",
+    "TIRADS": "Thyroid Imaging Reporting and Data System",
+    "CRAB": "Critères du myélome (Hypercalcémie, Insuffisance rénale, Anémie, Lésions osseuses)",
+    "MGUS": "Gammapathie monoclonale de signification indéterminée",
+    "BOM": "Biopsie ostéomédullaire",
+    "LAM": "Leucémie aiguë myéloïde",
+    "LAL": "Leucémie aiguë lymphoblastique",
+    "LLC": "Leucémie lymphoïde chronique",
+    "LMC": "Leucémie myéloïde chronique",
+    "TIH": "Thrombopénie induite par l'héparine",
+    "PPSB": "Concentré de complexe prothrombinique",
+    "PFC": "Plasma frais congelé",
+    "IgIV": "Immunoglobulines intraveineuses",
+    "DICV": "Déficit immunitaire commun variable",
+    "ACPA": "Anticorps anti-peptides cycliques citrullinés",
+    "PPR": "Pseudopolyarthrite rhizomélique",
+    "MALT": "Mucosa-Associated Lymphoid Tissue",
+    "MMR": "Système de réparation des mésappariements de l'ADN (Mismatch Repair)",
+    "ELISA": "Enzyme-Linked Immunosorbent Assay",
+    # Infectiologie & Microbiologie
+    "VHD": "Virus de l'hépatite D",
+    "VHE": "Virus de l'hépatite E",
+    "HTLV": "Human T-Lymphotropic Virus",
+    "HHV6": "Herpèsvirus humain de type 6",
+    "ITL": "Infection tuberculeuse latente",
+    "BK": "Bacille de Koch (Mycobacterium tuberculosis)",
+    "IGRA": "Test de libération d'interféron gamma (Quantiféron)",
+    "EBLSE": "Entérobactérie productrice de bêta-lactamase à spectre étendu",
+    "BMR": "Bactérie multirésistante",
+    "BHRe": "Bactérie hautement résistante émergente",
+    "BGP": "Bacille à Gram positif",
+    "HACEK": "Groupe bactérien (Haemophilus, Aggregatibacter, Cardiobacterium, Eikenella, Kingella)",
+    "VDRL": "Venereal Disease Research Laboratory (sérologie syphilis)",
+    "CMI": "Concentration minimale inhibitrice",
+    "UFC": "Unité formant colonie",
+    "AES": "Accident d'exposition au sang",
+    "MDO": "Maladie à déclaration obligatoire",
+    "SHA": "Solution hydro-alcoolique",
+    "CSI": "Contamination des surfaces internes / Cathéter sans infection",
+    # Hépato-Gastro, Néphrologie, Urologie & Gynéco-Obstétrique
+    "HGE": "Hépato-gastro-entérologie",
+    "RCH": "Rectocolite hémorragique",
+    "SII": "Syndrome de l'intestin irritable",
+    "CPRE": "Cholangio-pancréatographie rétrograde endoscopique",
+    "CHC": "Carcinome hépatocellulaire",
+    "ASP": "Abdomen sans préparation",
+    "SNG": "Sonde nasogastrique",
+    "NTA": "Nécrose tubulaire aiguë",
+    "CKD": "Chronic Kidney Disease (maladie rénale chronique)",
+    "MDRD": "Modification of Diet in Renal Disease (formule d'estimation du DFG)",
+    "HEC": "Hyperhydratation extracellulaire",
+    "HBP": "Hypertrophie bénigne de la prostate",
+    "IPSS": "International Prostate Symptom Score",
+    "RTUP": "Résection transurétrale de prostate",
+    "TVIM": "Tumeur de vessie infiltrant le muscle",
+    "ISUP": "Grade histologique de l'International Society of Urological Pathology",
+    "HELLP": "Syndrome Hemolysis, Elevated Liver enzymes, Low Platelets",
+    "FIV": "Fécondation in vitro",
+    "IMG": "Interruption médicale de grossesse",
+    "CPDPN": "Centre pluridisciplinaire de diagnostic prénatal",
+    # Santé Publique, Social & Urgences
+    "EHPAD": "Établissement d'hébergement pour personnes âgées dépendantes",
+    "CDAPH": "Commission des droits et de l'autonomie des personnes handicapées",
+    "RQTH": "Reconnaissance de la qualité de travailleur handicapé",
+    "AAH": "Allocation aux adultes handicapés",
+    "AME": "Aide médicale de l'État",
+    "RSA": "Revenu de solidarité active",
+    "GIR": "Groupe iso-ressources",
+    "CIF": "Classification internationale du fonctionnement",
+    "ETP": "Éducation thérapeutique du patient",
+    "CACI": "Certificat d'absence de contre-indication",
+    "ORSAN": "Organisation de la réponse du système de santé en situations sanitaires exceptionnelles",
+    "ABM": "Agence de la biomédecine",
+    "SAMU": "Service d'aide médicale urgente",
+    "SMUR": "Structure mobile d'urgence et de réanimation",
+    "HAD": "Hospitalisation à domicile",
+    "SSR": "Soins de suite et de réadaptation",
+    "PMI": "Protection maternelle et infantile",
+    "COX": "Cyclo-oxygénase",
 }
 
 
@@ -160,11 +543,35 @@ def _build_symbol_tooltips_js() -> str:
         f"    var TOKEN_RE = new RegExp({pattern_json}, 'g');\n"
         "    var WORD_CH = /[A-Za-zÀ-ÖØ-öø-ÿ0-9_]/;\n"
         "    var SYM_JOIN_CH = /[A-Za-zÀ-ÖØ-öø-ÿ0-9_-]/;\n"
-        "    var SKIP_TAGS = {SCRIPT:1, STYLE:1, TEXTAREA:1, INPUT:1, CODE:1, PRE:1, A:1, BUTTON:1, SVG:1};\n"
+        "    var SKIP_TAGS = {SCRIPT:1, STYLE:1, TEXTAREA:1, INPUT:1, CODE:1, PRE:1, A:1, BUTTON:1, SVG:1, KBD:1, MATH:1, 'ANKI-MATHJAX':1, 'MJX-CONTAINER':1};\n"
+        "    var MATH_RE = /\\\\\\([\\s\\S]*?\\\\\\)|\\\\\\[[\\s\\S]*?\\\\\\]|\\[latex\\][\\s\\S]*?\\[\\/latex\\]|\\[\\$\\][\\s\\S]*?\\[\\/\\$\\]|\\[\\$\\$\\][\\s\\S]*?\\[\\/\\$\\$\\]/gi;\n"
+        "    var UNMATCHED_MATH_RE = /\\\\\\(|\\\\\\)|\\\\\\[|\\\\\\]/;\n"
+        "    function getMathRanges(txt) {\n"
+        "        if (txt.indexOf('\\\\') === -1 && txt.indexOf('[') === -1) return [];\n"
+        "        var ranges = [];\n"
+        "        MATH_RE.lastIndex = 0;\n"
+        "        var mm;\n"
+        "        while ((mm = MATH_RE.exec(txt)) !== null) {\n"
+        "            ranges.push([mm.index, mm.index + mm[0].length]);\n"
+        "        }\n"
+        "        var pos = 0;\n"
+        "        for (var r = 0; r < ranges.length; r++) {\n"
+        "            if (UNMATCHED_MATH_RE.test(txt.slice(pos, ranges[r][0]))) return [[0, txt.length]];\n"
+        "            pos = ranges[r][1];\n"
+        "        }\n"
+        "        if (UNMATCHED_MATH_RE.test(txt.slice(pos))) return [[0, txt.length]];\n"
+        "        return ranges;\n"
+        "    }\n"
+        "    function inRanges(start, end, ranges) {\n"
+        "        for (var r = 0; r < ranges.length; r++) {\n"
+        "            if (start < ranges[r][1] && end > ranges[r][0]) return true;\n"
+        "        }\n"
+        "        return false;\n"
+        "    }\n"
         "    function shouldSkip(node) {\n"
         "        var el = node.parentElement;\n"
         "        if (!el) return true;\n"
-        "        if (el.closest && el.closest('.edn-sym-tip, .tags, .edn-tags, .edn-header, .bar, .barHider, .edn-specialty-icons, .edn-tombe-stars, a, button, code, pre, script, style, svg')) return true;\n"
+        "        if (el.closest && el.closest('.edn-sym-tip, .tags, .edn-tags, .edn-header, .bar, .barHider, .edn-specialty-icons, .edn-tombe-stars, .MathJax, .MathJax_Display, .MathJax_Preview, anki-mathjax, mjx-container, math, kbd, a, button, code, pre, script, style, svg')) return true;\n"
         "        while (el) {\n"
         "            if (SKIP_TAGS[el.tagName]) return true;\n"
         "            el = el.parentElement;\n"
@@ -187,6 +594,8 @@ def _build_symbol_tooltips_js() -> str:
         "                var tn = nodes[i];\n"
         "                var txt = tn.nodeValue;\n"
         "                if (!txt || !tn.parentNode) continue;\n"
+        "                var mathRanges = getMathRanges(txt);\n"
+        "                if (mathRanges.length === 1 && mathRanges[0][0] === 0 && mathRanges[0][1] === txt.length) continue;\n"
         "                TOKEN_RE.lastIndex = 0;\n"
         "                var frag = document.createDocumentFragment();\n"
         "                var last = 0;\n"
@@ -197,6 +606,7 @@ def _build_symbol_tooltips_js() -> str:
         "                    var idx = m.index;\n"
         "                    var tip = null;\n"
         "                    var endIdx = idx + tok.length;\n"
+        "                    if (mathRanges.length && inRanges(idx, endIdx, mathRanges)) continue;\n"
         "                    if (SYM_MAP[tok]) {\n"
         "                        var symPrevOk = (idx === 0) || !SYM_JOIN_CH.test(txt.charAt(idx - 1));\n"
         "                        var symNextOk = (endIdx >= txt.length) || !SYM_JOIN_CH.test(txt.charAt(endIdx));\n"
@@ -540,70 +950,97 @@ def _on_reviewer_did_show_question(card) -> None:
 #  Dialog de réglages Cartes
 # ─────────────────────────────────────────────
 
-class NoWheelComboBox(QComboBox):
-    """QComboBox qui ignore la molette de souris pour éviter les changements accidentels lors du défilement."""
-    def wheelEvent(self, event):
-        event.ignore()
+try:
+    from .ui_theme import (
+        NoWheelComboBox,
+        NoWheelSpinBox,
+        build_tooltip_qss,
+        clamp_dialog_size,
+        get_edn_palette,
+    )
+except ImportError:
+    from ui_theme import (
+        NoWheelComboBox,
+        NoWheelSpinBox,
+        build_tooltip_qss,
+        clamp_dialog_size,
+        get_edn_palette,
+    )
 
 
 class CardStylesDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        is_night = False
-        try:
-            from aqt.theme import theme_manager
-            is_night = bool(theme_manager.night_mode)
-        except Exception:
-            try:
-                is_night = bool(mw.theme_manager.night_mode)
-            except Exception:
-                pass
-
-        muted_color = "#9ca3af" if is_night else "#64748b"
-        tooltip_bg = "#0f172a" if is_night else "#feffc4"
-        tooltip_text = "#f8fafc" if is_night else "#000000"
-        tooltip_border = "#334155" if is_night else "#cbd5e1"
+        self.T = get_edn_palette()
+        T = self.T
+        is_night = T["dark"]
+        muted_color = T["text_muted"]
         self.setObjectName("ednCardStylesDialog")
         self.setWindowTitle("Réglages Cartes EDN")
-        self.setMinimumWidth(420)
+        self.setMinimumSize(460, 480)
+        clamp_dialog_size(self, 540, 640)
         self.setStyleSheet(f"""
-            QToolTip, CustomLabel, QLabel[customTooltip="true"] {{
-                background-color: {tooltip_bg};
-                color: {tooltip_text};
-                border: 1px solid {tooltip_border};
-                border-radius: 6px;
-                padding: 8px 12px;
-                font-size: 12px;
+            QDialog#ednCardStylesDialog {{
+                background-color: {T["bg_dialog"]};
+                color: {T["text_main"]};
             }}
+            QDialog#ednCardStylesDialog QLabel {{
+                color: {T["text_main"]};
+                background: transparent;
+            }}
+            QDialog#ednCardStylesDialog QCheckBox {{
+                color: {T["text_main"]};
+                spacing: 8px;
+                background: transparent;
+            }}
+            QDialog#ednCardStylesDialog QCheckBox:disabled {{
+                color: {T["text_muted"]};
+            }}
+            {build_tooltip_qss(T, "ednCardStylesDialog")}
         """)
         self.prefs = load_prefs()
         self._build_ui(is_night, muted_color)
 
     def _build_ui(self, is_night, muted_color):
-        layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        T = self.T
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(16, 16, 16, 14)
+        outer_layout.setSpacing(10)
 
         title = QLabel("<h3>Réglages visuels des cartes</h3>")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(title)
+        outer_layout.addWidget(title)
 
         desc = QLabel(
             "Ces réglages s'appliquent à toutes les cartes EDN. "
-            "Ils sont persistants sur cet appareil (via localStorage).<br>"
+            "Ils sont enregistrés localement sur votre profil.<br>"
             f"<small style='color:{muted_color}'>Rechargez la carte courante après modification.</small>"
         )
         desc.setWordWrap(True)
         desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(desc)
+        outer_layout.addWidget(desc)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        layout.addWidget(sep)
+        sep.setStyleSheet(f"border: none; border-top: 1px solid {T['border']}; max-height: 1px;")
+        outer_layout.addWidget(sep)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        container = QWidget()
+        container.setObjectName("scrollContent")
+        container.setStyleSheet("QWidget#scrollContent { background: transparent; }")
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(2, 4, 8, 4)
+        layout.setSpacing(10)
 
         # Toggle 1 : Couleur de rang sur le premier champ
         self.cb_rank = QCheckBox("Colorer la barre d'icône du premier champ selon le rang")
-        self.cb_rank.setChecked(self.prefs.get("showRankBadge", True))
+        self.cb_rank.setChecked(self.prefs.get("showRankBadge", DEFAULT_PREFS["showRankBadge"]))
         self.cb_rank.setToolTip(
             "Colore la barre verticale d'icône du premier champ en fonction du rang de la carte.\n"
             "Rouge = Rang A   Bleu = Rang B   Vert = Rang C   Gris = non classé"
@@ -611,26 +1048,25 @@ class CardStylesDialog(QDialog):
         layout.addWidget(self.cb_rank)
 
         rank_desc = QLabel(
-            "  <small>La barre verticale d'icône (gauche) prend la couleur du rang.<br>"
-            "  Rouge = Rang A (Essentiel) | Bleu = Rang B (Important) | Vert = Rang C.</small>"
+            "<small>La barre verticale d'icône (gauche) prend la couleur du rang.<br>"
+            "Rouge = Rang A (Essentiel) | Bleu = Rang B (Important) | Vert = Rang C.</small>"
         )
-        rank_desc.setStyleSheet(f"color: {muted_color}; margin-left: 20px;")
+        rank_desc.setWordWrap(True)
+        rank_desc.setStyleSheet(f"color: {muted_color};")
+        rank_desc.setContentsMargins(24, 0, 0, 0)
         layout.addWidget(rank_desc)
 
-        layout.addSpacing(8)
-
-        # Toggle 2 : Pictogrammes de matière (Desktop)
+        # Toggle 2 : Pictogrammes de matière (Desktop & Mobile)
         self.cb_icons = QCheckBox("Afficher les pictogrammes de matière sur cet ordinateur")
-        self.cb_icons.setChecked(self.prefs.get("showSpecialtyIcon", True))
+        self.cb_icons.setChecked(self.prefs.get("showSpecialtyIcon", DEFAULT_PREFS["showSpecialtyIcon"]))
         self.cb_icons.setToolTip(
             "Affiche les icônes des matières médicales concernées par la carte,\n"
             "juste au-dessus du recto."
         )
         layout.addWidget(self.cb_icons)
 
-        # Toggle 2b : Pictogrammes de matière (Mobile)
         self.cb_icons_mobile = QCheckBox("Afficher les pictogrammes de matière sur mobile")
-        self.cb_icons_mobile.setChecked(self.prefs.get("showSpecialtyIconMobile", True))
+        self.cb_icons_mobile.setChecked(self.prefs.get("showSpecialtyIconMobile", DEFAULT_PREFS["showSpecialtyIconMobile"]))
         self.cb_icons_mobile.setToolTip(
             "Affiche les icônes des matières médicales concernées par la carte\n"
             "lorsque vous révisez sur mobile."
@@ -638,17 +1074,17 @@ class CardStylesDialog(QDialog):
         layout.addWidget(self.cb_icons_mobile)
 
         icons_desc = QLabel(
-            "  <small>Ex : Cardiologie, Neurologie, Hématologie…<br>"
-            "  Basé sur les tags de spécialité racine de la carte.</small>"
+            "<small>Ex : Cardiologie, Neurologie, Hématologie… "
+            "Basé sur les tags de spécialité racine de la carte.</small>"
         )
-        icons_desc.setStyleSheet(f"color: {muted_color}; margin-left: 20px;")
+        icons_desc.setWordWrap(True)
+        icons_desc.setStyleSheet(f"color: {muted_color};")
+        icons_desc.setContentsMargins(24, 0, 0, 0)
         layout.addWidget(icons_desc)
-
-        layout.addSpacing(8)
 
         # Toggle 2b : Étoiles "tombé" (Desktop & Mobile)
         self.cb_tombe_stars = QCheckBox("Afficher les étoiles « tombé » sur cet ordinateur")
-        self.cb_tombe_stars.setChecked(self.prefs.get("showTombeStars", True))
+        self.cb_tombe_stars.setChecked(self.prefs.get("showTombeStars", DEFAULT_PREFS["showTombeStars"]))
         self.cb_tombe_stars.setToolTip(
             "Affiche en haut à gauche des cartes (recto et verso) autant d'étoiles que d'occurrences\n"
             "d'annales où la carte est tombée (tag tombé::X-fois ; nombre maximal configurable, 3 par défaut ; sources dans Références)."
@@ -656,18 +1092,18 @@ class CardStylesDialog(QDialog):
         layout.addWidget(self.cb_tombe_stars)
 
         self.cb_tombe_stars_mobile = QCheckBox("Afficher les étoiles « tombé » sur mobile")
-        self.cb_tombe_stars_mobile.setChecked(self.prefs.get("showTombeStarsMobile", True))
+        self.cb_tombe_stars_mobile.setChecked(self.prefs.get("showTombeStarsMobile", DEFAULT_PREFS["showTombeStarsMobile"]))
         self.cb_tombe_stars_mobile.setToolTip(
             "Affiche les étoiles « tombé » en haut à gauche des cartes lorsque vous révisez sur mobile."
         )
         layout.addWidget(self.cb_tombe_stars_mobile)
 
         max_stars_row = QHBoxLayout()
-        max_stars_row.setContentsMargins(20, 0, 0, 0)
+        max_stars_row.setContentsMargins(24, 0, 0, 0)
         max_stars_label = QLabel("Nombre maximal d'étoiles affichées :")
-        self.spin_max_tombe_stars = QSpinBox()
+        self.spin_max_tombe_stars = NoWheelSpinBox()
         self.spin_max_tombe_stars.setRange(1, 20)
-        self.spin_max_tombe_stars.setValue(int(self.prefs.get("maxTombeStars", 3)))
+        self.spin_max_tombe_stars.setValue(int(self.prefs.get("maxTombeStars", DEFAULT_PREFS["maxTombeStars"])))
         self.spin_max_tombe_stars.setSuffix(" ★")
         self.spin_max_tombe_stars.setMaximumWidth(80)
         self.spin_max_tombe_stars.setToolTip(
@@ -687,11 +1123,9 @@ class CardStylesDialog(QDialog):
         self.cb_tombe_stars_mobile.stateChanged.connect(lambda _s: _update_tombe_stars_state())
         _update_tombe_stars_state()
 
-        layout.addSpacing(8)
-
         # Toggle 3 : Encadrement selon drapeaux
         self.cb_flags = QCheckBox("Encadrer les cartes selon les drapeaux")
-        self.cb_flags.setChecked(self.prefs.get("showFlagBorders", True))
+        self.cb_flags.setChecked(self.prefs.get("showFlagBorders", DEFAULT_PREFS["showFlagBorders"]))
         self.cb_flags.setToolTip(
             "Encadre la carte (recto et verso) de la couleur du drapeau Anki actif.\n"
             "Prend en charge les 7 drapeaux Anki (Rouge, Orange, Vert, Bleu, Rose, Turquoise, Violet)."
@@ -699,43 +1133,49 @@ class CardStylesDialog(QDialog):
         layout.addWidget(self.cb_flags)
 
         flags_desc = QLabel(
-            "  <small>La bordure extérieure des sections hérite de la couleur du drapeau.<br>"
-            "  Désactivez ce réglage pour conserver la bordure grise par défaut.</small>"
+            "<small>La bordure extérieure des sections hérite de la couleur du drapeau. "
+            "Désactivez ce réglage pour conserver la bordure neutre.</small>"
         )
-        flags_desc.setStyleSheet(f"color: {muted_color}; margin-left: 20px;")
+        flags_desc.setWordWrap(True)
+        flags_desc.setStyleSheet(f"color: {muted_color};")
+        flags_desc.setContentsMargins(24, 0, 0, 0)
         layout.addWidget(flags_desc)
 
-        # Toggle 3b : Drapeau virtuel pour les cartes inconnues (dépend de cb_flags)
-        self.cb_virtual_flag = QCheckBox("    Drapeau virtuel pour les cartes inconnues")
-        self.cb_virtual_flag.setChecked(self.prefs.get("virtualBlueFlagForNewCards", False))
-        self.cb_virtual_flag.setToolTip(
-            "Si activé, les cartes new (jamais vues) et suspendues affichent une bordure de couleur dans les previews.\n"
-            "Nécessite que 'Encadrer les cartes selon les drapeaux' soit activé.\n"
-            "Un flag Anki réel reste prioritaire sur ce flag virtuel."
-        )
-        layout.addWidget(self.cb_virtual_flag)
+        # Toggle 3b : Drapeau virtuel (indenté proprement via widget/layout)
+        vf_container = QWidget()
+        vf_layout = QVBoxLayout(vf_container)
+        vf_layout.setContentsMargins(24, 0, 0, 0)
+        vf_layout.setSpacing(6)
 
-        # Conteneur pour le choix graphique des couleurs de drapeaux virtuels
+        self.cb_virtual_flag = QCheckBox("Drapeau virtuel pour les cartes inconnues")
+        self.cb_virtual_flag.setChecked(self.prefs.get("virtualBlueFlagForNewCards", DEFAULT_PREFS["virtualBlueFlagForNewCards"]))
+        self.cb_virtual_flag.setToolTip(
+            "Si activé, les cartes new (jamais vues) et suspendues affichent une bordure de couleur dans les aperçus.\n"
+            "Nécessite que « Encadrer les cartes selon les drapeaux » soit activé.\n"
+            "Un drapeau Anki réel reste prioritaire sur ce drapeau virtuel."
+        )
+        vf_layout.addWidget(self.cb_virtual_flag)
+
         self.flag_colors_widget = QWidget()
         flag_colors_layout = QGridLayout(self.flag_colors_widget)
-        flag_colors_layout.setContentsMargins(36, 4, 10, 4)
+        flag_colors_layout.setContentsMargins(16, 2, 10, 2)
         flag_colors_layout.setHorizontalSpacing(10)
         flag_colors_layout.setVerticalSpacing(6)
 
         label_new = QLabel("Couleur cartes <b>New</b> :")
-        self.combo_flag_new = QComboBox()
+        self.combo_flag_new = NoWheelComboBox()
         for flag_id, label in ANKI_FLAGS:
             self.combo_flag_new.addItem(label, flag_id)
-        current_new = self.prefs.get("virtual_flag_color_new", "flag4")
+        current_new = self.prefs.get("virtual_flag_color_new", DEFAULT_PREFS["virtual_flag_color_new"])
         idx_new = self.combo_flag_new.findData(current_new)
         if idx_new >= 0:
             self.combo_flag_new.setCurrentIndex(idx_new)
 
         label_sus = QLabel("Couleur cartes <b>Suspendues</b> :")
-        self.combo_flag_sus = QComboBox()
+        self.combo_flag_sus = NoWheelComboBox()
         for flag_id, label in ANKI_FLAGS:
             self.combo_flag_sus.addItem(label, flag_id)
-        current_sus = self.prefs.get("virtual_flag_color_suspended", "flag1")
+        current_sus = self.prefs.get("virtual_flag_color_suspended", DEFAULT_PREFS["virtual_flag_color_suspended"])
         idx_sus = self.combo_flag_sus.findData(current_sus)
         if idx_sus >= 0:
             self.combo_flag_sus.setCurrentIndex(idx_sus)
@@ -745,23 +1185,33 @@ class CardStylesDialog(QDialog):
         flag_colors_layout.addWidget(label_sus, 1, 0)
         flag_colors_layout.addWidget(self.combo_flag_sus, 1, 1)
 
-        layout.addWidget(self.flag_colors_widget)
+        vf_layout.addWidget(self.flag_colors_widget)
 
-        self.cb_dual_flags_review = QCheckBox("    Double drapeau en révision : virtuel (50% gauche) + réel (50% droit)")
+        self.cb_dual_flags_review = QCheckBox("Double drapeau en révision : virtuel (50%) + réel (50%)")
         self.cb_dual_flags_review.setChecked(self.prefs.get("reviewDualFlags", False))
         self.cb_dual_flags_review.setToolTip(
             "Pour les cartes ayant un drapeau réel ET un drapeau virtuel (nouvelle carte),\n"
             "divise l'encadrement en révision : drapeau virtuel à gauche (50%) et drapeau réel à droite (50%)."
         )
-        layout.addWidget(self.cb_dual_flags_review)
+        vf_layout.addWidget(self.cb_dual_flags_review)
 
-        self.cb_preview_dual_flags = QCheckBox("    Double drapeau dans les aperçus : virtuel (50% gauche) + réel (50% droit)")
+        self.cb_preview_dual_flags = QCheckBox("Double drapeau dans les aperçus : virtuel (50%) + réel (50%)")
         self.cb_preview_dual_flags.setChecked(self.prefs.get("previewDualFlags", False))
         self.cb_preview_dual_flags.setToolTip(
             "Pour les cartes qui ont un drapeau réel ET un statut virtuel (nouvelle ou suspendue),\n"
             "divise l'encadrement en deux : drapeau virtuel à gauche (50%) et drapeau réel à droite (50%)."
         )
-        layout.addWidget(self.cb_preview_dual_flags)
+        vf_layout.addWidget(self.cb_preview_dual_flags)
+
+        virtual_flag_desc = QLabel(
+            "<small>Couleur utilisée pour les cartes sans drapeau ou en mode double drapeau.</small>"
+        )
+        virtual_flag_desc.setWordWrap(True)
+        virtual_flag_desc.setStyleSheet(f"color: {muted_color};")
+        virtual_flag_desc.setContentsMargins(16, 0, 0, 0)
+        vf_layout.addWidget(virtual_flag_desc)
+
+        layout.addWidget(vf_container)
 
         def _update_virtual_flags_state():
             flags_enabled = self.cb_flags.isChecked()
@@ -775,18 +1225,10 @@ class CardStylesDialog(QDialog):
         self.cb_virtual_flag.stateChanged.connect(lambda state: _update_virtual_flags_state())
         _update_virtual_flags_state()
 
-        virtual_flag_desc = QLabel(
-            "      <small>Couleur utilisée pour les cartes sans drapeau ou en mode double drapeau.</small>"
-        )
-        virtual_flag_desc.setStyleSheet(f"color: {muted_color}; margin-left: 36px;")
-        layout.addWidget(virtual_flag_desc)
-
-        layout.addSpacing(8)
-
         # ── Groupe : Formatage visuel automatique ──
         sep_fmt = QFrame()
         sep_fmt.setFrameShape(QFrame.Shape.HLine)
-        sep_fmt.setFrameShadow(QFrame.Shadow.Sunken)
+        sep_fmt.setStyleSheet(f"border: none; border-top: 1px solid {T['border']}; max-height: 1px;")
         layout.addWidget(sep_fmt)
 
         fmt_title = QLabel("<b>Formatage visuel automatique</b>")
@@ -795,6 +1237,7 @@ class CardStylesDialog(QDialog):
         fmt_desc = QLabel(
             "<small>Personnalisez ou désactivez les règles de mise en page automatique appliquées à vos cartes.</small>"
         )
+        fmt_desc.setWordWrap(True)
         fmt_desc.setStyleSheet(f"color: {muted_color};")
         layout.addWidget(fmt_desc)
 
@@ -842,51 +1285,54 @@ class CardStylesDialog(QDialog):
         )
         layout.addWidget(self.cb_symbol_tooltips)
 
-        layout.addSpacing(16)
-
-        # Info note sentinelle
+        # Info synchronisation multi-appareils
         sentinel_info = QLabel(
-            "<small><b>Synchronisation multi-appareils :</b> les préférences sont sauvegardées "
-            "localement et dans une note sentinelle (dans son champ personnel <b>Erreurs faites</b>). "
-            "Elles seront chargées automatiquement sur les appareils mobiles lors de l'affichage.</small>"
+            "<small><b>Synchronisation multi-appareils :</b> les préférences sont enregistrées localement "
+            "(<code>edn_card_prefs.json</code>) et synchronisées automatiquement avec vos appareils mobiles "
+            "via <code>collection.media/_edn_prefs.js</code>.</small>"
         )
         sentinel_info.setWordWrap(True)
-        if is_night:
-            sentinel_info.setStyleSheet(
-                "background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 4px; "
-                "padding: 8px; color: #7dd3fc;"
-            )
-        else:
-            sentinel_info.setStyleSheet(
-                "background: #f0f4ff; border: 1px solid #c5d0e6; border-radius: 4px; "
-                "padding: 8px; color: #1e293b;"
-            )
+        sentinel_info.setStyleSheet(
+            f"background: {T['success_bg']}; border: 1px solid {T['success_border']}; border-radius: 6px; "
+            f"padding: 8px 10px; color: {T['success']};"
+        )
         layout.addWidget(sentinel_info)
+        layout.addStretch()
 
-        layout.addSpacing(8)
+        scroll.setWidget(container)
+        outer_layout.addWidget(scroll, 1)
 
-        # Boutons
+        # Boutons fixes en pied de page
         btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(10)
         btn_layout.addStretch()
 
         cancel_btn = QPushButton("Annuler")
+        cancel_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {T['btn_sec_bg']}; color: {T['text_main']};
+                border: 1px solid {T['btn_sec_border']};
+                padding: 8px 18px; border-radius: 6px; font-weight: 600;
+            }}
+            QPushButton:hover {{ background-color: {T['btn_sec_hover']}; }}
+        """)
         cancel_btn.clicked.connect(self.reject)
         btn_layout.addWidget(cancel_btn)
 
-        save_btn = QPushButton("Sauvegarder")
+        save_btn = QPushButton("Enregistrer")
         save_btn.setDefault(True)
-        save_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2c7bb6; color: white;
-                padding: 8px 20px; border: none; border-radius: 5px;
-                font-weight: bold;
-            }
-            QPushButton:hover { background-color: #1e5a8a; }
+        save_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {T['accent']}; color: {T['accent_text']};
+                padding: 8px 20px; border: none; border-radius: 6px;
+                font-weight: 700;
+            }}
+            QPushButton:hover {{ background-color: {T['accent_hover']}; }}
         """)
         save_btn.clicked.connect(self._save)
         btn_layout.addWidget(save_btn)
 
-        layout.addLayout(btn_layout)
+        outer_layout.addLayout(btn_layout)
 
     def _save(self):
         self.prefs["showRankBadge"]     = self.cb_rank.isChecked()
@@ -919,7 +1365,7 @@ def open_card_styles_dialog():
             from .settings_dialog import EDNSettingsDialog
         else:
             from settings_dialog import EDNSettingsDialog
-        dlg = EDNSettingsDialog(mw, initial_tab=1)
+        dlg = EDNSettingsDialog(mw, initial_tab=2)
         dlg.exec()
     except Exception:
         dlg = CardStylesDialog(mw)

@@ -401,7 +401,7 @@ def test_format_timestamp():
     formatted = format_timestamp(1700000000.0)
     assert "/" in formatted
     assert "a" in formatted or ":" in formatted
-    assert format_timestamp(None) == "Aucune date enregistree"
+    assert format_timestamp(None) == "Aucune date enregistrée"
 
 
 # =============================================================================

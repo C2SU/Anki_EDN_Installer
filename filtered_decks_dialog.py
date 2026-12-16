@@ -14,7 +14,6 @@ from .filtered_decks import (
     sort_specialties_by_priority,
     analyze_edn_curriculum,
     generate_filtered_hierarchy,
-    generate_ecos_deck,
     empty_all_edn_filtered_decks,
     rebuild_all_edn_filtered_decks,
     delete_all_edn_filtered_decks,
@@ -25,6 +24,12 @@ from .filtered_decks import (
     save_filtered_decks_settings
 )
 from .logger import log, log_error
+from .ui_theme import (
+    build_tooltip_qss,
+    clamp_dialog_size,
+    get_edn_palette,
+    is_dark_mode as _ui_is_dark_mode,
+)
 
 
 class CurriculumTreeWidgetItem(QTreeWidgetItem):
@@ -164,71 +169,71 @@ class PriorityCurriculumTreeWidget(QTreeWidget):
 
 
 def get_theme_colors(is_dark: bool) -> dict:
-    """Retourne la palette de couleurs conforme aux thèmes clair et sombre d'Anki."""
+    """Retourne la palette de couleurs unifiée conforme aux thèmes clair et sombre d'Anki."""
+    p = get_edn_palette(is_dark)
     if is_dark:
         return {
             "is_dark": True,
-            "bg_window": "#1e1e20",
-            "bg_card": "#26262b",
-            "bg_subtle": "#2f3137",
-            "bg_hover": "#373a42",
-            "text_primary": "#f3f4f6",
-            "text_secondary": "#9ca3af",
-            "text_muted": "#6b7280",
-            "border": "#3b3e47",
+            "bg_window": p["bg_dialog"],
+            "bg_card": p["bg_card"],
+            "bg_subtle": p["bg_subtle"],
+            "bg_hover": p["bg_hover"],
+            "text_primary": p["text_main"],
+            "text_secondary": p["text_muted"],
+            "text_muted": p["text_muted"],
+            "border": p["border"],
             "border_subtle": "#30323a",
-            "accent": "#388bfd",
-            "accent_hover": "#58a6ff",
+            "accent": p["accent"],
+            "accent_hover": p["accent_hover"],
             "accent_subtle": "#162740",
-            "accent_text": "#ffffff",
-            "danger": "#f87171",
+            "accent_text": p["accent_text"],
+            "danger": p["danger"],
             "danger_bg": "#391b1e",
             "danger_border": "#5c2428",
             "selection_bg": "#1c385c",
             "selection_text": "#79b8ff",
-            "focus_ring": "#388bfd",
+            "focus_ring": p["accent_hover"],
             "pill_bg": "#253346",
-            "pill_text": "#58a6ff",
+            "pill_text": p["accent_link"],
             "pill_border": "#314563",
-            "subtag_text": "#9ca3af",
-            "tooltip_bg": "#0f172a",
-            "tooltip_text": "#f8fafc",
-            "tooltip_border": "#334155",
+            "subtag_text": p["text_muted"],
+            "tooltip_bg": p["tooltip_bg"],
+            "tooltip_text": p["tooltip_text"],
+            "tooltip_border": p["tooltip_border"],
         }
-    else:
-        return {
-            "is_dark": False,
-            "bg_window": "#f8fafc",
-            "bg_card": "#ffffff",
-            "bg_subtle": "#f1f5f9",
-            "bg_hover": "#e2e8f0",
-            "text_primary": "#0f172a",
-            "text_secondary": "#475569",
-            "text_muted": "#94a3b8",
-            "border": "#cbd5e1",
-            "border_subtle": "#f1f5f9",
-            "accent": "#0969da",
-            "accent_hover": "#0854ad",
-            "accent_subtle": "#eff6ff",
-            "accent_text": "#ffffff",
-            "danger": "#dc2626",
-            "danger_bg": "#fef2f2",
-            "danger_border": "#fecaca",
-            "selection_bg": "#eff6ff",
-            "selection_text": "#0969da",
-            "focus_ring": "#0969da",
-            "pill_bg": "#f0f7ff",
-            "pill_text": "#0969da",
-            "pill_border": "#bae6fd",
-            "subtag_text": "#64748b",
-            "tooltip_bg": "#feffc4",
-            "tooltip_text": "#000000",
-            "tooltip_border": "#cbd5e1",
-        }
+    return {
+        "is_dark": False,
+        "bg_window": p["bg_dialog"],
+        "bg_card": p["bg_card"],
+        "bg_subtle": p["bg_subtle"],
+        "bg_hover": p["bg_hover"],
+        "text_primary": p["text_main"],
+        "text_secondary": p["text_muted"],
+        "text_muted": p["text_muted"],
+        "border": p["border"],
+        "border_subtle": "#f1f5f9",
+        "accent": p["accent"],
+        "accent_hover": p["accent_hover"],
+        "accent_subtle": "#eff6ff",
+        "accent_text": p["accent_text"],
+        "danger": p["danger"],
+        "danger_bg": p["danger_bg"],
+        "danger_border": "#fecaca",
+        "selection_bg": "#eff6ff",
+        "selection_text": p["accent"],
+        "focus_ring": p["accent"],
+        "pill_bg": "#f0f7ff",
+        "pill_text": p["accent"],
+        "pill_border": "#bae6fd",
+        "subtag_text": p["text_muted"],
+        "tooltip_bg": p["tooltip_bg"],
+        "tooltip_text": p["tooltip_text"],
+        "tooltip_border": p["tooltip_border"],
+    }
 
 
 def build_dialog_stylesheet(c: dict) -> str:
-    """Génère la feuille de style QSS adaptative et sans slop."""
+    """Génère la feuille de style QSS scopée sous QDialog#filteredDecksDialog."""
     return f"""
     QDialog#filteredDecksDialog {{
         background-color: {c['bg_window']};
@@ -240,7 +245,7 @@ def build_dialog_stylesheet(c: dict) -> str:
         color: {c['text_primary']};
         background: transparent;
     }}
-    QGroupBox {{
+    QDialog#filteredDecksDialog QGroupBox {{
         background-color: {c['bg_card']};
         border: 1px solid {c['border']};
         border-radius: 8px;
@@ -251,33 +256,35 @@ def build_dialog_stylesheet(c: dict) -> str:
         font-weight: 600;
         font-size: 13px;
     }}
-    QGroupBox::title {{
+    QDialog#filteredDecksDialog QGroupBox::title {{
         subcontrol-origin: margin;
         left: 12px;
         padding: 0 6px;
         color: {c['accent']};
         font-weight: 600;
     }}
-    QTreeWidget {{
+    QDialog#filteredDecksDialog QTreeWidget {{
         background-color: {c['bg_card']};
         color: {c['text_primary']};
         border: 1px solid {c['border']};
         border-radius: 6px;
         padding: 2px;
-        outline: none;
     }}
-    QTreeWidget::item {{
+    QDialog#filteredDecksDialog QTreeWidget:focus {{
+        border: 1px solid {c['focus_ring']};
+    }}
+    QDialog#filteredDecksDialog QTreeWidget::item {{
         padding: 6px 4px;
         border-bottom: 1px solid {c['border_subtle']};
     }}
-    QTreeWidget::item:hover {{
+    QDialog#filteredDecksDialog QTreeWidget::item:hover {{
         background-color: {c['bg_subtle']};
     }}
-    QTreeWidget::item:selected {{
+    QDialog#filteredDecksDialog QTreeWidget::item:selected {{
         background-color: {c['selection_bg']};
         color: {c['selection_text']};
     }}
-    QHeaderView::section {{
+    QDialog#filteredDecksDialog QHeaderView::section {{
         background-color: {c['bg_subtle']};
         color: {c['text_secondary']};
         padding: 6px 10px;
@@ -287,7 +294,7 @@ def build_dialog_stylesheet(c: dict) -> str:
         font-weight: 600;
         font-size: 12px;
     }}
-    QLineEdit {{
+    QDialog#filteredDecksDialog QLineEdit {{
         background-color: {c['bg_card']};
         color: {c['text_primary']};
         border: 1px solid {c['border']};
@@ -297,10 +304,11 @@ def build_dialog_stylesheet(c: dict) -> str:
         selection-background-color: {c['selection_bg']};
         selection-color: {c['selection_text']};
     }}
-    QLineEdit:focus {{
+    QDialog#filteredDecksDialog QLineEdit:focus {{
         border: 1px solid {c['focus_ring']};
     }}
-    QComboBox, QSpinBox {{
+    QDialog#filteredDecksDialog QComboBox,
+    QDialog#filteredDecksDialog QSpinBox {{
         background-color: {c['bg_card']};
         color: {c['text_primary']};
         border: 1px solid {c['border']};
@@ -308,30 +316,33 @@ def build_dialog_stylesheet(c: dict) -> str:
         padding: 5px 10px;
         min-height: 20px;
     }}
-    QComboBox:focus, QSpinBox:focus {{
+    QDialog#filteredDecksDialog QComboBox:focus,
+    QDialog#filteredDecksDialog QSpinBox:focus {{
         border: 1px solid {c['focus_ring']};
     }}
-    QComboBox::drop-down {{
+    QDialog#filteredDecksDialog QComboBox::drop-down {{
         border: none;
         width: 20px;
     }}
-    QComboBox QAbstractItemView {{
+    QDialog#filteredDecksDialog QComboBox QAbstractItemView {{
         background-color: {c['bg_card']};
         color: {c['text_primary']};
         border: 1px solid {c['border']};
         selection-background-color: {c['selection_bg']};
         selection-color: {c['selection_text']};
     }}
-    QRadioButton, QCheckBox {{
+    QDialog#filteredDecksDialog QRadioButton,
+    QDialog#filteredDecksDialog QCheckBox {{
         color: {c['text_primary']};
         spacing: 8px;
         background: transparent;
     }}
-    QRadioButton::indicator, QCheckBox::indicator {{
+    QDialog#filteredDecksDialog QRadioButton::indicator,
+    QDialog#filteredDecksDialog QCheckBox::indicator {{
         width: 16px;
         height: 16px;
     }}
-    QPushButton {{
+    QDialog#filteredDecksDialog QPushButton {{
         background-color: {c['bg_card']};
         color: {c['text_primary']};
         border: 1px solid {c['border']};
@@ -340,53 +351,63 @@ def build_dialog_stylesheet(c: dict) -> str:
         font-weight: 500;
         font-size: 12.5px;
     }}
-    QPushButton:hover {{
+    QDialog#filteredDecksDialog QPushButton:hover {{
         background-color: {c['bg_subtle']};
         border-color: {c['border']};
     }}
-    QPushButton:pressed {{
+    QDialog#filteredDecksDialog QPushButton:pressed {{
         background-color: {c['bg_hover']};
     }}
-    QPushButton#ToolBtn {{
+    QDialog#filteredDecksDialog QPushButton:disabled {{
+        color: {c['text_muted']};
+        background-color: {c['bg_subtle']};
+        opacity: 0.6;
+    }}
+    QDialog#filteredDecksDialog QPushButton#ToolBtn {{
         padding: 4px 10px;
         font-size: 11.5px;
         background-color: {c['bg_subtle']};
     }}
-    QPushButton#ToolBtn:hover {{
+    QDialog#filteredDecksDialog QPushButton#ToolBtn:hover {{
         background-color: {c['bg_hover']};
     }}
-    QPushButton#PrimaryButton {{
+    QDialog#filteredDecksDialog QPushButton#PrimaryButton {{
         background-color: {c['accent']};
         color: {c['accent_text']};
         border: 1px solid {c['accent']};
         font-weight: 600;
         padding: 8px 18px;
     }}
-    QPushButton#PrimaryButton:hover {{
+    QDialog#filteredDecksDialog QPushButton#PrimaryButton:hover {{
         background-color: {c['accent_hover']};
         border-color: {c['accent_hover']};
     }}
-    QPushButton#SecondaryAccentButton {{
+    QDialog#filteredDecksDialog QPushButton#SecondaryAccentButton {{
         background-color: {c['accent_subtle']};
         color: {c['pill_text']};
         border: 1px solid {c['pill_border']};
         font-weight: 600;
         padding: 5px 12px;
     }}
-    QPushButton#SecondaryAccentButton:hover {{
+    QDialog#filteredDecksDialog QPushButton#SecondaryAccentButton:hover {{
         background-color: {c['pill_bg']};
         border-color: {c['accent']};
     }}
-    QPushButton#DangerButton {{
+    QDialog#filteredDecksDialog QPushButton#DangerButton {{
         background-color: {c['danger_bg']};
         color: {c['danger']};
         border: 1px solid {c['danger_border']};
     }}
-    QPushButton#DangerButton:hover {{
+    QDialog#filteredDecksDialog QPushButton#DangerButton:hover {{
         background-color: {c['danger']};
         color: #ffffff;
     }}
-    QLabel#ActiveDecksBadge {{
+    QDialog#filteredDecksDialog QPushButton#DangerButton:disabled {{
+        background-color: {c['bg_subtle']};
+        color: {c['text_muted']};
+        border-color: {c['border']};
+    }}
+    QDialog#filteredDecksDialog QLabel#ActiveDecksBadge {{
         background-color: {c['bg_subtle']};
         color: {c['text_secondary']};
         border: 1px solid {c['border']};
@@ -395,24 +416,29 @@ def build_dialog_stylesheet(c: dict) -> str:
         font-size: 11.5px;
         font-weight: 600;
     }}
-    QLabel#FieldLabel {{
+    QDialog#filteredDecksDialog QLabel#FieldLabel {{
         color: {c['text_primary']};
         font-weight: 600;
         font-size: 12.5px;
         margin-top: 2px;
     }}
-    QLabel#MutedHint {{
+    QDialog#filteredDecksDialog QLabel#MutedHint {{
         color: {c['text_secondary']};
         font-size: 12px;
     }}
-    QProgressBar {{
+    QDialog#filteredDecksDialog QScrollArea#RightScroll,
+    QDialog#filteredDecksDialog QWidget#RightPane {{
+        background: transparent;
+        border: none;
+    }}
+    QDialog#filteredDecksDialog QProgressBar {{
         background-color: {c['bg_subtle']};
         border: 1px solid {c['border']};
         border-radius: 6px;
         text-align: center;
         color: {c['text_primary']};
     }}
-    QProgressBar::chunk {{
+    QDialog#filteredDecksDialog QProgressBar::chunk {{
         background-color: {c['accent']};
         border-radius: 5px;
     }}
@@ -434,14 +460,15 @@ class FilteredDecksDialog(QDialog):
         super().__init__(parent or mw)
         self.setObjectName("filteredDecksDialog")
         self.setWindowTitle("Générateur de Paquets Filtrés - Anki EDN")
-        self.resize(1080, 720)
-        self.setMinimumSize(940, 620)
+        self.setMinimumSize(860, 580)
+        clamp_dialog_size(self, 1080, 720)
         self.curriculum_data = {}
         self.specialty_items: Dict[str, CurriculumTreeWidgetItem] = {}
         self.specialty_priority_order: List[str] = []
         self._specialty_base_labels: Dict[str, str] = {}
         self._updating_checks = False
         self._is_first_load = True
+        self._pre_search_expanded: Optional[Dict[str, bool]] = None
 
         self.saved_settings = load_filtered_decks_settings()
         self.setup_ui()
@@ -452,22 +479,7 @@ class FilteredDecksDialog(QDialog):
 
     def is_dark_mode(self) -> bool:
         """Détecte si l'interface d'Anki est en mode nuit / sombre."""
-        try:
-            from aqt.theme import theme_manager
-            if theme_manager and hasattr(theme_manager, "night_mode"):
-                return bool(theme_manager.night_mode)
-        except Exception:
-            pass
-        try:
-            if mw and hasattr(mw, "pm") and hasattr(mw.pm, "night_mode"):
-                return bool(mw.pm.night_mode())
-        except Exception:
-            pass
-        app = QApplication.instance()
-        pal = self.palette() if self else (app.palette() if app else None)
-        if pal:
-            return pal.color(pal.ColorRole.Window).lightness() < 128
-        return False
+        return _ui_is_dark_mode()
 
     def update_theme(self, force: bool = False):
         """Applique dynamiquement la palette de couleurs clair/sombre (avec verrou anti-réentrance)."""
@@ -576,10 +588,11 @@ class FilteredDecksDialog(QDialog):
         search_bar.setSpacing(8)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Rechercher une matière, un item ou SDD (ex: Cardio, HTA, 224)...")
+        self.search_input.setPlaceholderText("Rechercher une matière, un item ou SDD (Ctrl+F)...")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self.on_search_text_changed)
         search_bar.addWidget(self.search_input, 1)
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self.search_input.setFocus())
 
         self.filter_only_selected_cb = QCheckBox("Sélection uniquement")
         self.filter_only_selected_cb.setToolTip("Masquer les disciplines et items non cochés")
@@ -592,10 +605,10 @@ class FilteredDecksDialog(QDialog):
         action_bar = QHBoxLayout()
         action_bar.setSpacing(6)
 
-        check_all_btn = QPushButton("Tout cocher")
-        check_all_btn.setObjectName("ToolBtn")
-        check_all_btn.clicked.connect(self.on_check_all_clicked)
-        action_bar.addWidget(check_all_btn)
+        self.check_all_btn = QPushButton("Tout cocher")
+        self.check_all_btn.setObjectName("ToolBtn")
+        self.check_all_btn.clicked.connect(self.on_check_all_clicked)
+        action_bar.addWidget(self.check_all_btn)
 
         uncheck_all_btn = QPushButton("Tout décocher")
         uncheck_all_btn.setObjectName("ToolBtn")
@@ -612,19 +625,13 @@ class FilteredDecksDialog(QDialog):
         collapse_all_btn.clicked.connect(lambda: self.tree_widget.collapseAll())
         action_bar.addWidget(collapse_all_btn)
 
-        self.sort_tree_btn = QPushButton("Tri : Cartes ↓")
+        self.sort_tree_btn = QPushButton("Tri : Numéro ↑")
         self.sort_tree_btn.setObjectName("ToolBtn")
-        self.sort_tree_btn.setToolTip("Basculer le tri des items entre le plus grand nombre de cartes et l'ordre numérique")
+        self.sort_tree_btn.setToolTip("Tri actif : Numéro croissant. Cliquez pour trier par nombre de cartes décroissant.")
         self.sort_tree_btn.clicked.connect(self.on_toggle_tree_sort_clicked)
         action_bar.addWidget(self.sort_tree_btn)
 
         action_bar.addStretch()
-
-        self.ecos_btn = QPushButton("Générer le Deck ECOS")
-        self.ecos_btn.setObjectName("SecondaryAccentButton")
-        self.ecos_btn.setToolTip("Génère immédiatement le paquet filtré ECOS avec l'ensemble des Situations de Départ (EDN::SDD) selon les options de filtrage.")
-        self.ecos_btn.clicked.connect(self.on_generate_ecos_clicked)
-        action_bar.addWidget(self.ecos_btn)
 
         tree_layout.addLayout(action_bar)
 
@@ -683,12 +690,19 @@ class FilteredDecksDialog(QDialog):
 
         content_layout.addWidget(tree_group, 3)
 
-        # ── Colonne droite : Paramètres et maintenance ──
+        # ── Colonne droite : Paramètres et maintenance (dans QScrollArea) ──
+        right_scroll = QScrollArea()
+        right_scroll.setObjectName("RightScroll")
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        right_scroll.setMinimumWidth(415)
+        right_scroll.setMaximumWidth(470)
+
         right_pane = QWidget()
-        right_pane.setMinimumWidth(385)
-        right_pane.setMaximumWidth(430)
+        right_pane.setObjectName("RightPane")
         right_layout = QVBoxLayout(right_pane)
-        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setContentsMargins(0, 0, 10, 0)
         right_layout.setSpacing(12)
 
         # Carte 1 : Paramètres de filtrage
@@ -772,7 +786,7 @@ class FilteredDecksDialog(QDialog):
         options_layout.addWidget(self.resched_checkbox)
 
         # Tri des items et notification session ordonnée
-        self.sort_items_by_cards_cb = QCheckBox("Trier les items par cartes restantes (plus rempli -> vide)")
+        self.sort_items_by_cards_cb = QCheckBox("Trier les items par cartes restantes")
         self.sort_items_by_cards_cb.setToolTip("Classe les paquets d'items du plus rempli au plus vide dans l'écran principal d'Anki et en révision ordonnée.")
         self.sort_items_by_cards_cb.setChecked(False)
         options_layout.addWidget(self.sort_items_by_cards_cb)
@@ -782,7 +796,7 @@ class FilteredDecksDialog(QDialog):
         self.ordered_notify_cb.setChecked(True)
         options_layout.addWidget(self.ordered_notify_cb)
 
-        self.ordered_ignore_subdecks_cb = QCheckBox("Mélanger les matières en révision ordonnée (item par item)")
+        self.ordered_ignore_subdecks_cb = QCheckBox("Mélanger les matières (item par item)")
         self.ordered_ignore_subdecks_cb.setToolTip(
             "En révision ordonnée depuis la racine, enchaîne directement item par item toutes matières confondues "
             "(chaque item reste groupé : Généralités puis sous-items). Décoché : regroupe par matière."
@@ -826,7 +840,8 @@ class FilteredDecksDialog(QDialog):
         right_layout.addWidget(maintenance_group)
         right_layout.addStretch(1)
 
-        content_layout.addWidget(right_pane, 2)
+        right_scroll.setWidget(right_pane)
+        content_layout.addWidget(right_scroll, 2)
         main_layout.addLayout(content_layout, 1)
 
         # ── Pied de page : Progression + Actions principales ──
@@ -845,6 +860,7 @@ class FilteredDecksDialog(QDialog):
 
         self.generate_btn = QPushButton("Générer les paquets filtrés")
         self.generate_btn.setObjectName("PrimaryButton")
+        self.generate_btn.setDefault(True)
         self.generate_btn.clicked.connect(self.on_generate_clicked)
         bottom_layout.addWidget(self.generate_btn)
 
@@ -874,6 +890,12 @@ class FilteredDecksDialog(QDialog):
                 self.maintenance_status_label.setText(
                     f"{count} paquet{'s' if count > 1 else ''} actif{'s' if count > 1 else ''} sous « EDN - Paquets Filtrés »."
                 )
+
+        has_active = count > 0
+        for btn_name in ("rebuild_btn", "empty_btn", "delete_btn"):
+            btn = getattr(self, btn_name, None)
+            if btn is not None:
+                btn.setEnabled(has_active)
 
     def apply_saved_ui_settings(self):
         """Restaure les options de filtrage et d'échéance depuis les derniers réglages utilisateur."""
@@ -1019,6 +1041,7 @@ class FilteredDecksDialog(QDialog):
                     child = CurriculumTreeWidgetItem(parent)
                     child.is_specialty = False
                     child.item_tag = it["tag"]
+                    child.item_tag_variants = list(it.get("tag_variants") or [it["tag"]])
                     child.spec_cards = it["spec_cards"]
                     child.has_subtags = it.get("has_subtags", False)
                     child.setFlags(
@@ -1090,15 +1113,19 @@ class FilteredDecksDialog(QDialog):
                         for i in range(parent.childCount()):
                             child = parent.child(i)
                             b_tag = getattr(child, "item_tag", "")
+                            tag_vars = set(getattr(child, "item_tag_variants", None) or ([b_tag] if b_tag else []))
                             has_sub = getattr(child, "has_subtags", False)
-                            if is_fully or (b_tag in target_set):
+                            if is_fully or bool(target_set.intersection(tag_vars)):
                                 child.setCheckState(0, Qt.CheckState.Checked)
                                 self._set_check_state_down(child, Qt.CheckState.Checked)
                             elif has_sub:
                                 for j in range(child.childCount()):
                                     sub_child = child.child(j)
                                     s_name = sub_child.subtag_data.get("name") if sub_child.subtag_data else ""
-                                    if f"{b_tag}::{s_name}" in target_set or s_name in target_set:
+                                    if (
+                                        s_name in target_set
+                                        or any(f"{vt}::{s_name}" in target_set for vt in tag_vars)
+                                    ):
                                         sub_child.setCheckState(0, Qt.CheckState.Checked)
                                 self._update_check_state_up(child)
 
@@ -1165,13 +1192,32 @@ class FilteredDecksDialog(QDialog):
             self.apply_filter()
 
     def on_check_all_clicked(self):
-        """Coche toutes les disciplines visibles et leurs éléments."""
+        """Coche toutes les disciplines visibles (ou uniquement les résultats filtrés si recherche active)."""
+        query = self.search_input.text().strip()
         self._updating_checks = True
         try:
-            for parent in self.specialty_items.values():
-                if not parent.isHidden():
-                    parent.setCheckState(0, Qt.CheckState.Checked)
-                    self._set_check_state_down(parent, Qt.CheckState.Checked)
+            if query:
+                for parent in self.specialty_items.values():
+                    if parent.isHidden():
+                        continue
+                    for i in range(parent.childCount()):
+                        child = parent.child(i)
+                        if child.isHidden():
+                            continue
+                        if getattr(child, "has_subtags", False):
+                            for j in range(child.childCount()):
+                                sub = child.child(j)
+                                if not sub.isHidden():
+                                    sub.setCheckState(0, Qt.CheckState.Checked)
+                            self._update_check_state_up(child)
+                        else:
+                            child.setCheckState(0, Qt.CheckState.Checked)
+                    self._update_check_state_up(parent)
+            else:
+                for parent in self.specialty_items.values():
+                    if not parent.isHidden():
+                        parent.setCheckState(0, Qt.CheckState.Checked)
+                        self._set_check_state_down(parent, Qt.CheckState.Checked)
         finally:
             self._updating_checks = False
         self.update_selection_summary()
@@ -1191,7 +1237,19 @@ class FilteredDecksDialog(QDialog):
 
     def on_search_text_changed(self, text: str):
         """Déclenche le filtrage textuel dynamique lors de la frappe."""
+        has_query = bool(text.strip())
+        if hasattr(self, "check_all_btn"):
+            self.check_all_btn.setText("Cocher les résultats" if has_query else "Tout cocher")
+        if has_query and self._pre_search_expanded is None:
+            self._pre_search_expanded = {
+                sp: item.isExpanded() for sp, item in self.specialty_items.items()
+            }
         self.apply_filter()
+        if not has_query and self._pre_search_expanded is not None:
+            for sp, was_exp in self._pre_search_expanded.items():
+                if sp in self.specialty_items:
+                    self.specialty_items[sp].setExpanded(was_exp)
+            self._pre_search_expanded = None
 
     def on_filter_selected_toggled(self, checked: bool):
         """Active ou désactive l'affichage exclusif des éléments cochés."""
@@ -1208,17 +1266,19 @@ class FilteredDecksDialog(QDialog):
             order = Qt.SortOrder.DescendingOrder if self._tree_sort_by_cards else Qt.SortOrder.AscendingOrder
             for parent in self.specialty_items.values():
                 parent.sortChildren(col_idx, order)
-            if hasattr(self, "sort_tree_btn"):
-                self.sort_tree_btn.setText("Tri : Numéro" if self._tree_sort_by_cards else "Tri : Cartes ↓")
         else:
             if self._tree_sort_by_cards:
                 self.tree_widget.sortByColumn(2, Qt.SortOrder.DescendingOrder)
-                if hasattr(self, "sort_tree_btn"):
-                    self.sort_tree_btn.setText("Tri : Numéro")
             else:
                 self.tree_widget.sortByColumn(0, Qt.SortOrder.AscendingOrder)
-                if hasattr(self, "sort_tree_btn"):
-                    self.sort_tree_btn.setText("Tri : Cartes ↓")
+
+        if hasattr(self, "sort_tree_btn"):
+            if self._tree_sort_by_cards:
+                self.sort_tree_btn.setText("Tri : Cartes ↓")
+                self.sort_tree_btn.setToolTip("Tri actif : Cartes décroissantes. Cliquez pour trier par numéro.")
+            else:
+                self.sort_tree_btn.setText("Tri : Numéro ↑")
+                self.sort_tree_btn.setToolTip("Tri actif : Numéro croissant. Cliquez pour trier par nombre de cartes.")
 
     def get_ordered_specialties(self) -> List[str]:
         """Retourne toutes les spécialités chargées dans l'ordre de priorité courant."""
@@ -1658,6 +1718,8 @@ class FilteredDecksDialog(QDialog):
             "specialty_priority_order": list(self.specialty_priority_order)
         }
 
+        self._set_busy_state(True)
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
         QApplication.processEvents()
@@ -1668,15 +1730,17 @@ class FilteredDecksDialog(QDialog):
                 self.progress_bar.setValue(pct)
             QApplication.processEvents()
 
-        res = generate_filtered_hierarchy(
-            selected_specialties=selected_specs,
-            curriculum_data=self.curriculum_data,
-            options=options,
-            progress_callback=update_progress,
-            selected_items=selected_items
-        )
-
-        self.progress_bar.setVisible(False)
+        try:
+            res = generate_filtered_hierarchy(
+                selected_specialties=selected_specs,
+                curriculum_data=self.curriculum_data,
+                options=options,
+                progress_callback=update_progress,
+                selected_items=selected_items
+            )
+        finally:
+            self.progress_bar.setVisible(False)
+            self._set_busy_state(False)
 
         if res.get("success"):
             created = res.get("created_decks", 0)
@@ -1697,51 +1761,6 @@ class FilteredDecksDialog(QDialog):
         else:
             showWarning(f"Erreur lors de la génération : {res.get('error', 'Erreur inconnue')}", parent=self)
 
-    def on_generate_ecos_clicked(self):
-        """Génère spécifiquement le paquet filtré ECOS avec toutes les cartes EDN::SDD."""
-        self.save_current_settings()
-        card_filter = self.status_combo.currentData() or "due_only"
-        rank_filter = self.rank_combo.currentData() or "all"
-        order_val = self.order_combo.currentData() or "inherit"
-        resched = self.resched_checkbox.isChecked()
-
-        options = {
-            "root_name": ROOT_DECK_NAME,
-            "card_filter": card_filter,
-            "rank_filter": rank_filter,
-            "order": order_val,
-            "resched": resched,
-            "rebuild": True
-        }
-
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(50)
-        QApplication.processEvents()
-
-        try:
-            res = generate_ecos_deck(options=options)
-            if res.get("success"):
-                cards = res.get("cards_count", 0)
-                deck_name = res.get("deck_name", f"{ROOT_DECK_NAME}::ECOS")
-                showInfo(
-                    f"Le paquet filtré ECOS a été généré avec succès.\n\n"
-                    f"• Paquet : {deck_name}\n"
-                    f"• Cartes allouées : {cards}\n"
-                    f"• Filtre : Situations de Départ (EDN::SDD)\n\n"
-                    f"Le paquet est accessible dans la fenêtre principale d'Anki.",
-                    parent=self
-                )
-                if mw:
-                    mw.reset()
-                self.accept()
-            else:
-                showWarning(f"Erreur lors de la génération du Deck ECOS : {res.get('error', 'Erreur inconnue')}", parent=self)
-        except Exception as e:
-            log_error(f"Erreur génération Deck ECOS: {e}")
-            showWarning(f"Erreur lors de la génération du Deck ECOS : {e}", parent=self)
-        finally:
-            self.progress_bar.setVisible(False)
-
     def on_rebuild_clicked(self):
         """Reconstruit et réattribue les cartes dans tous les paquets filtrés existants."""
         self.save_current_settings()
@@ -1755,6 +1774,8 @@ class FilteredDecksDialog(QDialog):
             )
             return
 
+        self._set_busy_state(True)
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
         QApplication.processEvents()
@@ -1778,6 +1799,19 @@ class FilteredDecksDialog(QDialog):
             showWarning(f"Erreur lors de la régénération : {e}", parent=self)
         finally:
             self.progress_bar.setVisible(False)
+            self._set_busy_state(False)
+
+    def _set_busy_state(self, busy: bool) -> None:
+        """Désactive les boutons d'action et affiche un curseur d'attente pendant les opérations."""
+        for attr in ("generate_btn", "rebuild_btn", "empty_btn", "delete_btn"):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setEnabled(not busy)
+        if busy:
+            QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
+        else:
+            QApplication.restoreOverrideCursor()
+            self.update_active_decks_status()
 
     def on_empty_clicked(self):
         """Vide tous les paquets filtrés EDN sans supprimer l'arborescence."""

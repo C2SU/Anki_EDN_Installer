@@ -27,9 +27,20 @@ Cet add-on installe, configure et maintient l'environnement complet du paquet co
 - `showSpecialtyIcon` / `showSpecialtyIconMobile` (`booléens`) : affiche les pictogrammes de spécialité sur ordinateur / mobile.
 - `showTombeStars` (`booléen`, défaut `true`) / `showTombeStarsMobile` (`booléen`, défaut `false`) / `maxTombeStars` (`entier`, défaut `3`, plage `1` à `20`) : affiche en haut à gauche des cartes (recto et verso) jusqu'à `maxTombeStars` étoiles selon le tag `tombé::X-fois` (sources détaillées dans `Références`).
 - `showSymbolTooltips` (`booléen`, défaut `true`) : affiche une infobulle native au survol des symboles et abréviations médicales (`☐`, `◊`, `PDCB`...).
+- `show_editor_symbols_button` (`booléen`, défaut `true`, dans `edn_shared_config.json`) : affiche le bouton **Symboles** dans la barre d'outils de l'éditeur pour insérer les symboles EDN en 1 clic et découvrir leur raccourci clavier.
+- `editor_recent_symbols` (`liste de chaînes`, défaut `[]`, dans `edn_shared_config.json`) : mémorise jusqu'à 6 symboles récemment insérés depuis la palette de l'éditeur.
 - `showFlagBorders` (`booléen`), `virtualBlueFlagForNewCards` / `virtualBlueFlagForNewCardsMobile` (`booléens`), `virtual_flag_color_new`, `virtual_flag_color_suspended`, `virtual_flag_color_leech`, `reviewDualFlags`, `previewDualFlags`, `flagAgainEnabled` (`booléen`, défaut `true`), `flagAgainCount` (`entier`, défaut `7`) : encadrement par drapeau, drapeaux virtuels et double drapeau.
 - `cleanDuplicateLineBreaks`, `autoLineBreakLinkedCards`, `autoCapitalizeFields`, `autoCapitalizeLinkedCards`, `cleanClipboardFormatting` (`booléens`) : formatage visuel automatique et nettoyage du presse-papiers.
 - `enableUnlockItemTool` (`booléen`, défaut `true`) : affiche le bouton **Débloquer un item étudié** sur l'écran d'accueil.
-- `shortcuts.unlock_studied_item` (`chaîne`, défaut `"Ctrl+Alt+U"`) : raccourci clavier global de l'outil « Débloquer un item étudié ».
-- `shortcuts.ordered_skip_item_reviewer` (`chaîne`, défaut `"Alt+Right"`) : raccourci en révision pour passer tout l'item courant lors d'une session de révision ordonnée.
-- `shortcuts.ordered_skip_subject_reviewer` (`chaîne`, défaut `"Alt+Shift+Right"`) : raccourci en révision pour passer toute la matière courante lors d'une session de révision ordonnée.
+- `filtered_decks_settings.quick_actions_show_browse` (`booléen`, défaut `true`) : affiche le bouton *Voir dans l'explorateur* dans l'encadré **Actions rapides EDN**.
+- `filtered_decks_settings.quick_actions_show_unsuspend_a` (`booléen`, défaut `true`) : affiche le bouton *Dé-suspendre rangs A* dans l'encadré **Actions rapides EDN**.
+- `filtered_decks_settings.quick_actions_show_unsuspend_all` (`booléen`, défaut `true`) : affiche le bouton *Dé-suspendre tout* dans l'encadré **Actions rapides EDN**.
+- `filtered_decks_settings.quick_actions_show_scaffold_learn_now` (`booléen`, défaut `true`) : affiche le bouton *Tri intelligent + Learn Now* dans l'encadré **Actions rapides EDN**.
+- `filtered_decks_settings.quick_actions_show_ordered_start` (`booléen`, défaut `true`) : affiche le bouton *Révision ordonnée* / *Reprendre l'enchaînement* dans l'encadré **Actions rapides EDN**.
+- `filtered_decks_settings.quick_actions_show_sort_toggle` (`booléen`, défaut `true`) : affiche le bouton de bascule du tri des items (*Cartes ↓ / Numéro*) dans l'encadré **Actions rapides EDN**.
+- `filtered_decks_settings.quick_actions_show_ordered_options` (`booléen`, défaut `true`) : affiche les options de révision ordonnée (bandeau intégré, toutes matières confondues) dans l'encadré **Actions rapides EDN**.
+- `shortcuts.unlock_studied_item` (`chaîne`, défaut `"Ctrl+Alt+U"`) : raccourci clavier de l'outil « Débloquer un item étudié » (actif uniquement depuis le menu principal).
+- `shortcuts.filtered_decks_empty` (`chaîne`, défaut `"Ctrl+Shift+E"`) : raccourci de la fenêtre principale pour vider tous les paquets filtrés EDN (compatible clavier AZERTY Windows).
+- `shortcuts.ordered_session_start_or_resume` (`chaîne`, défaut `"Ctrl+Alt+G"`) : raccourci de la fenêtre principale pour commencer la révision guidée (ou la reprendre si elle est en pause).
+- `shortcuts.ordered_skip_item_reviewer` (`chaîne`, défaut `"Alt+Right"`) : raccourci en révision et en aperçu pour passer tout l'item courant lors d'une session de révision ordonnée.
+- `shortcuts.ordered_skip_subject_reviewer` (`chaîne`, défaut `"Alt+Shift+Right"`) : raccourci en révision et en aperçu pour passer toute la matière courante lors d'une session de révision ordonnée.

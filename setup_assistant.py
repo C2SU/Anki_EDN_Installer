@@ -25,9 +25,15 @@ from aqt.addons import download_addons
 from aqt.operations import CollectionOp
 from aqt.qt import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox, QPushButton,
-    QFrame, QTimer, QApplication, Qt, QPalette, QWidget, QAction, QStackedWidget
+    QFrame, QTimer, QApplication, Qt, QPalette, QWidget, QAction, QStackedWidget,
+    QScrollArea, QProgressBar, QCursor,
 )
 from aqt.utils import tooltip, showInfo
+
+try:
+    from .ui_theme import is_dark_mode, get_edn_palette, build_tooltip_qss, clamp_dialog_size
+except ImportError:
+    from ui_theme import is_dark_mode, get_edn_palette, build_tooltip_qss, clamp_dialog_size
 
 STATE_KEY = "anki_edn_setup"
 TITLE = "Anki EDN"
@@ -80,23 +86,6 @@ ANKICOLLAB_WINDOW_HINTS = (
 _poll_timer: Optional[QTimer] = None
 _sync_callback: Optional[Callable] = None
 _fallback_state: Dict[str, Any] = {}
-
-
-def is_dark_mode() -> bool:
-    try:
-        from aqt.theme import theme_manager
-        if theme_manager and hasattr(theme_manager, "night_mode"):
-            return bool(theme_manager.night_mode)
-    except Exception:
-        pass
-    try:
-        app = QApplication.instance()
-        if app:
-            bg_col = app.palette().color(QPalette.ColorRole.Window)
-            return bg_col.lightness() < 128
-    except Exception:
-        pass
-    return False
 
 
 # -----------------------------------------------------------------------------
@@ -193,6 +182,16 @@ def sync_first_then(callback: Callable) -> None:
         return
     _sync_callback = callback
     gui_hooks.sync_did_finish.append(_on_sync_finished)
+    # Safety cleanup if sync fails or is aborted without emitting sync_did_finish
+    def _sync_timeout_cleanup():
+        global _sync_callback
+        if _sync_callback is callback:
+            _sync_callback = None
+            try:
+                gui_hooks.sync_did_finish.remove(_on_sync_finished)
+            except ValueError:
+                pass
+    QTimer.singleShot(90000, _sync_timeout_cleanup)
     if getattr(mw, "app", None):
         tooltip("Synchronisation avec AnkiWeb avant l'installation…")
     sync = getattr(mw, "on_sync_button_clicked", None) or getattr(mw, "onSync", None)
@@ -211,15 +210,40 @@ def deck_id(col=None):
         col = getattr(mw, "col", None)
     if not col:
         return None
-    return col.decks.id_for_name(deck_name())
+    target = deck_name()
+    did = col.decks.id_for_name(target)
+    if did is not None:
+        return did
+    try:
+        target_low = target.lower()
+        for d in col.decks.all():
+            dname = (d.get("name") or "").lower()
+            if target_low in dname and not dname.startswith("edn - paquets filtr"):
+                return d.get("id")
+    except Exception:
+        pass
+    return None
 
 
 def deck_card_count(col=None) -> int:
     if col is None and mw:
         col = getattr(mw, "col", None)
-    if not col or deck_id(col) is None:
+    if not col:
         return 0
-    return len(col.find_cards(f'deck:"{deck_name()}"'))
+    did = deck_id(col)
+    if did is not None:
+        try:
+            d_obj = col.decks.get(did)
+            actual_name = (d_obj or {}).get("name") or deck_name()
+            cnt = len(col.find_cards(f'deck:"{actual_name}"'))
+            if cnt > 0:
+                return cnt
+        except Exception:
+            pass
+    try:
+        return len(col.find_cards("tag:EDN*"))
+    except Exception:
+        return 0
 
 
 def find_menu_action(menu_name: str, keyword: str) -> Optional[QAction]:
@@ -1083,8 +1107,11 @@ class EDNSetupAssistantDialog(QDialog):
         _ensure_symbols_imported_when_ready(self.active_col, self.addons_status)
         self.statuses = detect_all_setup_statuses(col=self.active_col)
         self.setWindowTitle("Assistant d'installation — Anki EDN")
-        self.resize(640, 580)
+        self.setMinimumSize(560, 480)
+        clamp_dialog_size(self, 680, 620)
         self._poll_timer: Optional[QTimer] = None
+        self._last_poll_card_count: int = -1
+        self._stable_poll_ticks: int = 0
 
         if self.is_startup:
             self._persist_shown_flag()
@@ -1101,34 +1128,108 @@ class EDNSetupAssistantDialog(QDialog):
             pass
 
     def _init_ui(self):
-        dark = is_dark_mode()
-        bg_dialog = "#1e2227" if dark else "#ffffff"
-        text_main = "#abb2bf" if dark else "#212529"
-        accent = "#61afef" if dark else "#1971c2"
+        T = get_edn_palette()
+        dark = T["dark"]
+        self.T = T
+        tooltip_qss = build_tooltip_qss(T, "ednSetupAssistantDialog")
 
         self.setStyleSheet(f"""
             QDialog#ednSetupAssistantDialog {{
-                background-color: {bg_dialog};
-                color: {text_main};
+                background-color: {T["bg_dialog"]};
+                color: {T["text_main"]};
                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
                 font-size: 13px;
             }}
             QDialog#ednSetupAssistantDialog QLabel {{
-                color: {text_main};
+                color: {T["text_main"]};
+                background: transparent;
+                border: none;
             }}
+            QDialog#ednSetupAssistantDialog QCheckBox {{
+                spacing: 8px;
+                color: {T["text_main"]};
+                font-size: 13px;
+                background: transparent;
+                border: none;
+            }}
+            QDialog#ednSetupAssistantDialog QCheckBox:disabled {{
+                color: {T["text_muted"]};
+            }}
+            QDialog#ednSetupAssistantDialog QPushButton {{
+                background-color: {T["btn_sec_bg"]};
+                color: {T["text_main"]};
+                border: 1px solid {T["btn_sec_border"]};
+                padding: 7px 14px;
+                border-radius: 5px;
+                font-weight: 600;
+                font-size: 12px;
+            }}
+            QDialog#ednSetupAssistantDialog QPushButton:hover {{
+                background-color: {T["btn_sec_hover"]};
+            }}
+            QDialog#ednSetupAssistantDialog QPushButton:disabled {{
+                color: {T["text_muted"]};
+                opacity: 0.6;
+            }}
+            QDialog#ednSetupAssistantDialog QPushButton[primary="true"] {{
+                background-color: {T["accent"]};
+                color: {T["accent_text"]};
+                border: none;
+                padding: 8px 18px;
+                font-weight: 700;
+            }}
+            QDialog#ednSetupAssistantDialog QPushButton[primary="true"]:hover {{
+                background-color: {T["accent_hover"]};
+            }}
+            QDialog#ednSetupAssistantDialog QPushButton[primary="true"]:disabled {{
+                background-color: {T["bg_subtle"]};
+                color: {T["text_muted"]};
+                border: 1px solid {T["border"]};
+            }}
+            QDialog#ednSetupAssistantDialog QProgressBar {{
+                border: 1px solid {T["border"]};
+                border-radius: 4px;
+                background-color: {T["bg_subtle"]};
+                height: 8px;
+                text-align: center;
+            }}
+            QDialog#ednSetupAssistantDialog QProgressBar::chunk {{
+                background-color: {T["accent"]};
+                border-radius: 3px;
+            }}
+            {tooltip_qss}
         """)
 
         self.main_layout = QVBoxLayout(self)
-        self.main_layout.setContentsMargins(20, 20, 20, 20)
-        self.main_layout.setSpacing(12)
+        self.main_layout.setContentsMargins(20, 18, 20, 18)
+        self.main_layout.setSpacing(10)
 
         # Header title
         self.header_title = QLabel(
-            f"<b style='font-size: 15px; color: {accent};'>"
+            f"<b style='font-size: 15px; color: {T['accent_link']};'>"
             "Configuration recommandée — Anki EDN"
             "</b>"
         )
         self.main_layout.addWidget(self.header_title)
+
+        # Visual 3-step stepper bar
+        stepper_frame = QFrame()
+        stepper_frame.setStyleSheet(f"background: {T['bg_card']}; border: 1px solid {T['border']}; border-radius: 6px;")
+        stepper_layout = QHBoxLayout(stepper_frame)
+        stepper_layout.setContentsMargins(12, 6, 12, 6)
+        stepper_layout.setSpacing(8)
+        self._step_labels: List[QLabel] = []
+        for idx_s, name_s in enumerate(["1. Extensions", "2. Paquet AnkiCollab", "3. Réglages"], start=0):
+            if idx_s > 0:
+                arrow = QLabel("›")
+                arrow.setStyleSheet(f"color: {T['text_muted']}; font-weight: 700;")
+                stepper_layout.addWidget(arrow)
+            slbl = QLabel(name_s)
+            slbl.setStyleSheet(f"font-size: 12px; color: {T['text_muted']};")
+            self._step_labels.append(slbl)
+            stepper_layout.addWidget(slbl)
+        stepper_layout.addStretch()
+        self.main_layout.addWidget(stepper_frame)
 
         # Stacked pages for the 3 steps
         self.stack = QStackedWidget(self)
@@ -1160,7 +1261,8 @@ class EDNSetupAssistantDialog(QDialog):
 
     def _switch_page(self, idx: int):
         self.stack.setCurrentIndex(idx)
-        accent = "#61afef" if is_dark_mode() else "#1971c2"
+        T = getattr(self, "T", None) or get_edn_palette()
+        accent = T["accent_link"]
         no_missing = getattr(self, "_started_without_missing_addons", False)
         if idx == 0:
             self.header_title.setText(f"<b style='font-size: 15px; color: {accent};'>Étape 1 sur 3 : Extensions indispensables</b>")
@@ -1192,6 +1294,19 @@ class EDNSetupAssistantDialog(QDialog):
                     "</b>"
                 )
 
+        # Update visual 3-step stepper bar
+        step_names = ["Extensions", "Paquet AnkiCollab", "Réglages"]
+        for s_i, slbl in enumerate(getattr(self, "_step_labels", [])):
+            if s_i < idx or (s_i == 0 and no_missing):
+                slbl.setText(f"✓ {step_names[s_i]}")
+                slbl.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {T['success']};")
+            elif s_i == idx:
+                slbl.setText(f"{s_i + 1}. {step_names[s_i]}")
+                slbl.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {T['accent_link']};")
+            else:
+                slbl.setText(f"{s_i + 1}. {step_names[s_i]}")
+                slbl.setStyleSheet(f"font-size: 12px; color: {T['text_muted']};")
+
     # --- Page 1: Addons ---
     def _create_addons_page(self, dark: bool) -> QWidget:
         widget = QWidget()
@@ -1207,14 +1322,13 @@ class EDNSetupAssistantDialog(QDialog):
         desc.setWordWrap(True)
         layout.addWidget(desc)
 
+        T = getattr(self, "T", None) or get_edn_palette(dark)
         list_frame = QFrame()
         list_frame.setObjectName("missingAddonsFrame")
-        bg_card = "#21252b" if dark else "#f8f9fa"
-        border_card = "#3b4048" if dark else "#dee2e6"
         list_frame.setStyleSheet(f"""
             QFrame#missingAddonsFrame {{
-                background-color: {bg_card};
-                border: 1px solid {border_card};
+                background-color: {T["bg_card"]};
+                border: 1px solid {T["border"]};
                 border-radius: 6px;
                 padding: 10px;
             }}
@@ -1227,11 +1341,17 @@ class EDNSetupAssistantDialog(QDialog):
         for aid in missing:
             name = ADDON_NAMES.get(aid, f"Extension AnkiWeb #{aid}")
             lbl = QLabel(f"• <b>{name}</b> (code : {aid})")
+            lbl.setWordWrap(True)
             list_layout.addWidget(lbl)
         layout.addWidget(list_frame)
 
+        self.addons_progress = QProgressBar()
+        self.addons_progress.setRange(0, 0)
+        self.addons_progress.setVisible(False)
+        layout.addWidget(self.addons_progress)
+
         self.addons_status_lbl = QLabel(
-            "<span style='font-size: 12px; color: #7f848e;'>"
+            f"<span style='font-size: 12px; color: {T['text_muted']};'>"
             "Cliquez sur le bouton ci-dessous pour lancer le téléchargement automatique."
             "</span>"
         )
@@ -1248,13 +1368,7 @@ class EDNSetupAssistantDialog(QDialog):
         btn_row.addStretch()
 
         self.install_addons_btn = QPushButton("Télécharger et installer les extensions")
-        accent = "#61afef" if dark else "#1971c2"
-        self.install_addons_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {accent}; color: white; border: none;
-                padding: 8px 18px; border-radius: 5px; font-weight: bold; font-size: 12px;
-            }}
-        """)
+        self.install_addons_btn.setProperty("primary", True)
         self.install_addons_btn.clicked.connect(self._on_install_addons_clicked)
         btn_row.addWidget(self.install_addons_btn)
 
@@ -1267,10 +1381,26 @@ class EDNSetupAssistantDialog(QDialog):
             self._switch_page(1)
             return
 
+        T = getattr(self, "T", None) or get_edn_palette()
         self.install_addons_btn.setEnabled(False)
+        self.addons_progress.setVisible(True)
         self.addons_status_lbl.setText("<b>Téléchargement des extensions en cours depuis AnkiWeb...</b>")
 
         def on_done(log):
+            self.addons_progress.setVisible(False)
+            still_missing = missing_addons()
+            if still_missing:
+                names = ", ".join(ADDON_NAMES.get(a, str(a)) for a in still_missing)
+                self.addons_status_lbl.setText(
+                    f"<span style='color: {T['danger']}; font-weight: bold;'>"
+                    f"Certaines extensions n'ont pas pu être installées ({names}). "
+                    "Vérifiez votre connexion Internet et réessayez."
+                    "</span>"
+                )
+                self.install_addons_btn.setText("Réessayer")
+                self.install_addons_btn.setEnabled(True)
+                return
+
             set_state(stage="addons_installed")
             try:
                 from .symbols_importer import import_edn_symbols
@@ -1278,13 +1408,16 @@ class EDNSetupAssistantDialog(QDialog):
             except Exception:
                 pass
             self.addons_status_lbl.setText(
-                "<span style='color: #137333; font-weight: bold;'>"
-                "Extensions installées avec succès ! Fermez et rouvrez Anki pour poursuivre."
+                f"<span style='color: {T['success']}; font-weight: bold;'>"
+                "Extensions installées avec succès ! Redémarrez Anki pour poursuivre."
                 "</span>"
             )
             self.install_addons_btn.setText("Redémarrer Anki")
             self.install_addons_btn.setEnabled(True)
-            self.install_addons_btn.clicked.disconnect()
+            try:
+                self.install_addons_btn.clicked.disconnect()
+            except Exception:
+                pass
             self.install_addons_btn.clicked.connect(self._restart_or_close)
 
         download_addons(mw, mw.addonManager, missing, on_done)
@@ -1314,28 +1447,40 @@ class EDNSetupAssistantDialog(QDialog):
         desc.setWordWrap(True)
         layout.addWidget(desc)
 
+        T = getattr(self, "T", None) or get_edn_palette(dark)
         code_frame = QFrame()
         code_frame.setObjectName("shareCodeFrame")
-        bg_card = "#21252b" if dark else "#f8f9fa"
-        border_card = "#3b4048" if dark else "#dee2e6"
-        accent = "#61afef" if dark else "#1971c2"
         code_frame.setStyleSheet(f"""
             QFrame#shareCodeFrame {{
-                background-color: {bg_card};
-                border: 1px solid {border_card};
+                background-color: {T["bg_card"]};
+                border: 1px solid {T["border"]};
                 border-radius: 6px;
-                padding: 12px;
+                padding: 10px;
             }}
             #shareCodeFrame QLabel {{ border: none; background: transparent; }}
         """)
-        code_layout = QVBoxLayout(code_frame)
+        code_layout = QHBoxLayout(code_frame)
+        code_layout.setContentsMargins(6, 4, 6, 4)
+        code_layout.setSpacing(8)
         code = cfg().get("share_code", DEFAULT_SETUP_CONFIG["share_code"])
         code_lbl = QLabel(
-            f"Code de partage (copié automatiquement en secours) : "
-            f"<code style='font-size: 13px; font-weight: bold; color: {accent};'>{code}</code>"
+            f"Code de partage : "
+            f"<code style='font-size: 13px; font-weight: bold; color: {T['accent_link']};'>{code}</code>"
         )
         code_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        code_layout.addWidget(code_lbl)
+        code_lbl.setWordWrap(True)
+        code_layout.addWidget(code_lbl, 1)
+
+        copy_code_btn = QPushButton("Copier")
+        copy_code_btn.setToolTip("Copier le code de partage dans le presse-papiers.")
+        def _copy_code():
+            cb_clip = QApplication.clipboard()
+            if cb_clip:
+                cb_clip.setText(code)
+            copy_code_btn.setText("Copié !")
+            QTimer.singleShot(1800, lambda: copy_code_btn.setText("Copier"))
+        copy_code_btn.clicked.connect(_copy_code)
+        code_layout.addWidget(copy_code_btn)
         layout.addWidget(code_frame)
 
         logged_in = is_ankicollab_logged_in()
@@ -1345,20 +1490,42 @@ class EDNSetupAssistantDialog(QDialog):
                 "Cliquez sur le bouton ci-dessous pour abonner votre compte et télécharger "
                 "automatiquement le paquet Anki EDN."
             )
-            btn_text = "Télécharger le deck EDN automatiquement"
+            btn_text = "Télécharger le paquet EDN"
         else:
             status_text = (
-                "1. Si vous n'avez pas encore de compte, cliquez sur <b>1. S'inscrire sur ankicollab.com</b> "
-                "pour accéder directement à la page d'inscription.<br>"
-                "2. Cliquez ensuite sur <b>2. Se connecter et télécharger le deck EDN</b> : la fenêtre AnkiCollab "
-                "affichera un code à approuver dans votre navigateur (bouton <i>Approve in your browser</i>, "
+                "1. Si vous n'avez pas encore de compte, inscrivez-vous sur "
+                "<a href='https://www.ankicollab.com/signup'>ankicollab.com</a>.<br>"
+                "2. Cliquez ensuite sur <b>Se connecter et télécharger</b> : la fenêtre AnkiCollab "
+                "affichera un code à approuver dans votre navigateur (<i>Approve in your browser</i>, "
                 "ou connexion par mot de passe). Une fois validé, le téléchargement démarrera automatiquement."
             )
-            btn_text = "2. Se connecter et télécharger le deck EDN"
+            btn_text = "Se connecter et télécharger le paquet EDN"
 
         self.ankicollab_status_lbl = QLabel(status_text)
+        self.ankicollab_status_lbl.setOpenExternalLinks(True)
         self.ankicollab_status_lbl.setWordWrap(True)
         layout.addWidget(self.ankicollab_status_lbl)
+
+        self.ankicollab_progress = QProgressBar()
+        self.ankicollab_progress.setRange(0, 0)
+        self.ankicollab_progress.setVisible(False)
+        layout.addWidget(self.ankicollab_progress)
+
+        recovery_row = QHBoxLayout()
+        recovery_row.setSpacing(8)
+        self.check_deck_now_btn = QPushButton("Vérifier maintenant")
+        self.check_deck_now_btn.setVisible(False)
+        self.check_deck_now_btn.setToolTip("Vérifie immédiatement si le paquet Anki EDN a fini d'être importé.")
+        self.check_deck_now_btn.clicked.connect(lambda: self._check_deck_arrival(force_check=True))
+        recovery_row.addWidget(self.check_deck_now_btn)
+
+        self.reopen_ankicollab_btn = QPushButton("Réouvrir AnkiCollab")
+        self.reopen_ankicollab_btn.setVisible(False)
+        self.reopen_ankicollab_btn.setToolTip("Relance la fenêtre AnkiCollab si le téléchargement n'a pas démarré.")
+        self.reopen_ankicollab_btn.clicked.connect(self._on_open_ankicollab_clicked)
+        recovery_row.addWidget(self.reopen_ankicollab_btn)
+        recovery_row.addStretch()
+        layout.addLayout(recovery_row)
 
         layout.addStretch()
 
@@ -1367,19 +1534,15 @@ class EDNSetupAssistantDialog(QDialog):
         cancel_btn.clicked.connect(self._on_cancel)
         btn_row.addWidget(cancel_btn)
 
-        signup_btn = QPushButton("1. S'inscrire sur ankicollab.com")
-        signup_btn.clicked.connect(lambda: webbrowser.open("https://www.ankicollab.com/signup"))
-        btn_row.addWidget(signup_btn)
+        if not logged_in:
+            signup_btn = QPushButton("S'inscrire sur AnkiCollab")
+            signup_btn.clicked.connect(lambda: webbrowser.open("https://www.ankicollab.com/signup"))
+            btn_row.addWidget(signup_btn)
 
         btn_row.addStretch()
 
         self.open_ankicollab_btn = QPushButton(btn_text)
-        self.open_ankicollab_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {accent}; color: white; border: none;
-                padding: 8px 18px; border-radius: 5px; font-weight: bold; font-size: 12px;
-            }}
-        """)
+        self.open_ankicollab_btn.setProperty("primary", True)
         self.open_ankicollab_btn.clicked.connect(self._on_open_ankicollab_clicked)
         btn_row.addWidget(self.open_ankicollab_btn)
 
@@ -1412,18 +1575,35 @@ class EDNSetupAssistantDialog(QDialog):
             )
             self.open_ankicollab_btn.setEnabled(False)
 
+        self.ankicollab_progress.setVisible(True)
+        self.check_deck_now_btn.setVisible(True)
+        self.reopen_ankicollab_btn.setVisible(True)
+        self._last_poll_card_count = deck_card_count(self.active_col)
+        self._stable_poll_ticks = 0
+
         # Start live polling
         if self._poll_timer is None:
             self._poll_timer = QTimer(self)
             self._poll_timer.timeout.connect(self._check_deck_arrival)
             self._poll_timer.start(2500)
 
-    def _check_deck_arrival(self):
+    def _check_deck_arrival(self, force_check: bool = False):
         cnt = deck_card_count(self.active_col)
-        if cnt > 0 and not ankicollab_window_open():
+        if cnt > 0:
+            if cnt == self._last_poll_card_count:
+                self._stable_poll_ticks += 1
+            else:
+                self._last_poll_card_count = cnt
+                self._stable_poll_ticks = 0
+            self.ankicollab_status_lbl.setText(
+                f"<b>Réception du paquet Anki EDN en cours...</b> ({cnt} cartes détectées)"
+            )
+
+        if cnt > 0 and not ankicollab_window_open() and (force_check or self._stable_poll_ticks >= 3):
             if self._poll_timer:
                 self._poll_timer.stop()
                 self._poll_timer = None
+            self.ankicollab_progress.setVisible(False)
             try:
                 from .nid_repair import migrate_nids
                 migrate_nids(col=self.active_col, auto=True, silent=True, trigger_sync=False)
@@ -1432,6 +1612,8 @@ class EDNSetupAssistantDialog(QDialog):
             self.statuses = detect_all_setup_statuses(col=self.active_col)
             self._rebuild_presets_page()
             self._switch_page(2)
+        elif force_check and cnt == 0:
+            tooltip("Le paquet Anki EDN n'est pas encore détecté dans la collection.", parent=self)
 
     # --- Page 3: Presets & Tutorial Moves ---
     def _create_presets_page(self, dark: bool) -> QWidget:
@@ -1443,48 +1625,62 @@ class EDNSetupAssistantDialog(QDialog):
         self._populate_presets_content(dark)
         return self.presets_widget
 
+    @staticmethod
+    def _clear_layout(layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+            elif item.layout() is not None:
+                EDNSetupAssistantDialog._clear_layout(item.layout())
+                item.layout().deleteLater()
+
     def _rebuild_presets_page(self):
         dark = is_dark_mode()
-        while self.presets_layout.count():
-            item = self.presets_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-            elif item.layout():
-                pass
+        self._clear_layout(self.presets_layout)
         self._populate_presets_content(dark)
 
     def _populate_presets_content(self, dark: bool):
-        desc = QLabel(
-            "Le paquet Anki EDN est présent dans votre collection. "
-            "Appliquez en un clic les réglages méthodologiques recommandés par le tutoriel officiel. "
-            "Les étapes déjà conformes sont détectées automatiquement :"
-        )
+        T = getattr(self, "T", None) or get_edn_palette(dark)
+        all_done = all(s.get("done", False) for s in self.statuses.values())
+        if all_done:
+            desc_text = (
+                "Le paquet Anki EDN est présent et déjà configuré selon les recommandations "
+                "du tutoriel officiel. Vous pouvez fermer cet assistant."
+            )
+        else:
+            desc_text = (
+                "Le paquet Anki EDN est présent dans votre collection. "
+                "Appliquez en un clic les réglages recommandés par le tutoriel officiel :"
+            )
+
+        desc = QLabel(desc_text)
         desc.setWordWrap(True)
         self.presets_layout.addWidget(desc)
 
-        all_done = all(s.get("done", False) for s in self.statuses.values())
         if all_done:
-            b_bg = "#1b3320" if dark else "#e6f4ea"
-            b_border = "#2d5a37" if dark else "#ceead6"
-            b_text = "#73c991" if dark else "#137333"
             banner = QLabel(
-                f"<div style='background-color: {b_bg}; border: 1px solid {b_border}; "
-                f"border-radius: 5px; padding: 7px 12px; color: {b_text}; font-size: 11.5px; font-weight: 500;'>"
+                f"<div style='background-color: {T['success_bg']}; border: 1px solid {T['success_border']}; "
+                f"border-radius: 5px; padding: 7px 12px; color: {T['success']}; font-size: 11.5px; font-weight: 600;'>"
                 "Tous les réglages recommandés sont déjà configurés sur ce profil."
                 "</div>"
             )
             banner.setWordWrap(True)
             self.presets_layout.addWidget(banner)
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
         # Frame with options
         frame = QFrame()
         frame.setObjectName("presetOptionsFrame")
-        bg_card = "#21252b" if dark else "#f8f9fa"
-        border_card = "#3b4048" if dark else "#dee2e6"
         frame.setStyleSheet(f"""
             QFrame#presetOptionsFrame {{
-                background-color: {bg_card};
-                border: 1px solid {border_card};
+                background-color: {T["bg_card"]};
+                border: 1px solid {T["border"]};
                 border-radius: 6px;
                 padding: 10px;
             }}
@@ -1492,51 +1688,52 @@ class EDNSetupAssistantDialog(QDialog):
             #presetOptionsFrame QWidget {{ border: none; background: transparent; }}
         """)
         frame_layout = QVBoxLayout(frame)
-        frame_layout.setSpacing(8)
+        frame_layout.setSpacing(10)
 
-        # Options
+        # Options (libellés accessibles aux débutants ; détails techniques en sous-texte/infobulle)
         self.cb_options, row_opt = self._create_option_row(
-            "Options globales AnkiCollab & AnkiWeb (mises à jour au lancement, suspension auto, sync)",
-            "Active le téléchargement automatique des mises à jour au démarrage et la synchronisation continue.",
+            "Mises à jour automatiques & synchronisation AnkiWeb",
+            "Active le téléchargement des mises à jour AnkiCollab au démarrage, la suspension automatique des nouvelles cartes et la synchronisation AnkiWeb.",
             self.statuses.get("options", {}),
             dark
         )
         frame_layout.addWidget(row_opt)
 
         self.cb_preset, row_pre = self._create_option_row(
-            "Préréglage de révision 'Anki EDN' (FSRS 88%, 50 nlles/j, sangsue 12 -> suspendre)",
-            "Active FSRS, configure la rétention cible à 88%, 50 nouvelles cartes/jour, sangsue à 12 échecs (suspension) et enfouit les cartes sœurs.",
+            "Rythme de révision recommandé (FSRS 88 %)",
+            "Active l'algorithme FSRS, vise 88 % de mémorisation, limite à 50 nouvelles cartes/jour, met de côté les cartes difficiles (12 échecs) et espace les cartes sœurs.",
             self.statuses.get("preset", {}),
             dark
         )
         frame_layout.addWidget(row_pre)
 
         self.cb_suspend, row_sus = self._create_option_row(
-            "Suspension initiale des cartes EDN (déblocage progressif item par item)",
-            "Suspend les nouvelles cartes au départ. Décoché automatiquement si vous avez déjà commencé vos révisions.",
+            "Démarrer proprement item par item (suspension initiale)",
+            "Met toutes les nouvelles cartes en pause au départ pour débloquer uniquement les items étudiés. Décoché automatiquement si vous avez déjà commencé.",
             self.statuses.get("suspend", {}),
             dark
         )
         frame_layout.addWidget(row_sus)
 
         self.cb_nids, row_nid = self._create_option_row(
-            "Réparation des NID des cartes liées",
-            "Aligne les identifiants locaux des notes pour assurer la navigation entre cartes d'un même item.",
+            "Activer la navigation entre cartes liées (réparation des liens)",
+            "Aligne les identifiants locaux (NID) des notes pour que les liens cliquables et aperçus entre cartes fonctionnent immédiatement.",
             self.statuses.get("nids", {}),
             dark
         )
         frame_layout.addWidget(row_nid)
 
         self.cb_symbols, row_sym = self._create_option_row(
-            "Symboles et abréviations médicales (Insert Symbols As You Type)",
-            "Importe le dictionnaire raccourcis.csv (flèches, unités, abréviations) pour la saisie médicale.",
+            "Raccourcis de saisie des symboles médicaux",
+            "Importe le dictionnaire raccourcis.csv (flèches, unités, abréviations) dans Symbols As You Type.",
             self.statuses.get("symbols", {}),
             dark
         )
         frame_layout.addWidget(row_sym)
+        frame_layout.addStretch()
 
-        self.presets_layout.addWidget(frame)
-        self.presets_layout.addStretch()
+        scroll.setWidget(frame)
+        self.presets_layout.addWidget(scroll, 1)
 
         # Action Buttons
         btn_layout = QHBoxLayout()
@@ -1547,14 +1744,8 @@ class EDNSetupAssistantDialog(QDialog):
 
         btn_layout.addStretch()
 
-        accent = "#61afef" if dark else "#1971c2"
         self.apply_btn = QPushButton("Appliquer la configuration recommandée")
-        self.apply_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {accent}; color: white; border: none;
-                padding: 8px 18px; border-radius: 5px; font-weight: bold; font-size: 12px;
-            }}
-        """)
+        self.apply_btn.setProperty("primary", True)
         self.apply_btn.clicked.connect(self._on_apply)
         btn_layout.addWidget(self.apply_btn)
 
@@ -1621,8 +1812,12 @@ class EDNSetupAssistantDialog(QDialog):
         if has_checked:
             self.apply_btn.setText("Appliquer les réglages sélectionnés")
             self.apply_btn.setEnabled(True)
+            if hasattr(self, "cancel_btn"):
+                self.cancel_btn.setVisible(True)
         else:
             self.apply_btn.setText("Fermer")
+            if hasattr(self, "cancel_btn"):
+                self.cancel_btn.setVisible(False)
 
     def reject(self):
         self._persist_shown_flag()
@@ -1660,47 +1855,162 @@ class EDNSetupAssistantDialog(QDialog):
             self.accept()
             return
 
-        reports = []
-
-        if hasattr(self, "cb_options") and self.cb_options.isChecked():
-            ok, msg = apply_global_ankicollab_settings()
-            reports.append(msg)
-
-        if hasattr(self, "cb_preset") and self.cb_preset.isChecked():
-            ok, msg = apply_edn_deck_preset(col=self.active_col)
-            reports.append(msg)
-
-        if hasattr(self, "cb_suspend") and self.cb_suspend.isChecked():
-            ok, msg = suspend_initial_edn_cards(col=self.active_col)
-            reports.append(msg)
-
-        if hasattr(self, "cb_nids") and self.cb_nids.isChecked():
-            ok, msg = repair_nids_and_sync(col=self.active_col)
-            reports.append(msg)
-
-        if hasattr(self, "cb_symbols") and self.cb_symbols.isChecked():
-            ok, msg = apply_edn_symbols_import()
-            reports.append(msg)
-
+        reports: List[Tuple[str, bool, str]] = []
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.setText("Application en cours...")
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
         try:
-            set_state(stage="done")
-            from .shared_menu import get_config, save_config
-            shared_cfg = get_config()
-            shared_cfg["setup_assistant_shown"] = True
-            shared_cfg["setup_assistant_completed"] = True
-            shared_cfg.setdefault("fsrs_install_time", time.time())
-            save_config(shared_cfg)
+            QApplication.processEvents()
+            if hasattr(self, "cb_options") and self.cb_options.isChecked():
+                ok, msg = apply_global_ankicollab_settings()
+                reports.append(("Options AnkiCollab", bool(ok), msg))
+
+            if hasattr(self, "cb_preset") and self.cb_preset.isChecked():
+                ok, msg = apply_edn_deck_preset(col=self.active_col)
+                reports.append(("Préréglage FSRS", bool(ok), msg))
+
+            if hasattr(self, "cb_suspend") and self.cb_suspend.isChecked():
+                ok, msg = suspend_initial_edn_cards(col=self.active_col)
+                reports.append(("Suspension initiale", bool(ok), msg))
+
+            if hasattr(self, "cb_nids") and self.cb_nids.isChecked():
+                ok, msg = repair_nids_and_sync(col=self.active_col)
+                reports.append(("Réparation NID", bool(ok), msg))
+
+            if hasattr(self, "cb_symbols") and self.cb_symbols.isChecked():
+                ok, msg = apply_edn_symbols_import()
+                reports.append(("Symboles médicaux", bool(ok), msg))
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.apply_btn.setEnabled(True)
+
+        all_ok = all(ok for _, ok, _ in reports)
+        if all_ok:
+            try:
+                set_state(stage="done")
+                from .shared_menu import get_config, save_config
+                shared_cfg = get_config()
+                shared_cfg["setup_assistant_shown"] = True
+                shared_cfg["setup_assistant_completed"] = True
+                shared_cfg.setdefault("fsrs_install_time", time.time())
+                save_config(shared_cfg)
+            except Exception:
+                pass
+            self.accept()
+            lines = [f"• [OK] {label} : {msg}" for label, _, msg in reports]
+            report_txt = "\n".join(lines) if lines else "Aucune option sélectionnée."
+            if isinstance(mw, QWidget):
+                _show_setup_done_dialog(report_txt, parent=self.parent())
+            else:
+                showInfo(
+                    f"Configuration terminée avec succès !\n\n{report_txt}",
+                    parent=self.parent(),
+                    title="Assistant Anki EDN"
+                )
+        else:
+            self.statuses = detect_all_setup_statuses(col=self.active_col)
+            self._rebuild_presets_page()
+            lines = [f"• [{'OK' if ok else 'Erreur'}] {label} : {msg}" for label, ok, msg in reports]
+            showInfo(
+                "Certaines étapes ont rencontré une erreur :\n\n" + "\n".join(lines),
+                parent=self,
+                title="Assistant Anki EDN"
+            )
+
+
+def _show_setup_done_dialog(report_txt: str, parent=None) -> None:
+    """Affiche un écran de fin sobre et orienté action pour débloquer le premier item."""
+    T = get_edn_palette()
+    dlg = QDialog(parent or mw)
+    dlg.setObjectName("ednSetupDoneDialog")
+    dlg.setWindowTitle("Anki EDN — Installation terminée")
+    dlg.setMinimumWidth(460)
+    clamp_dialog_size(dlg, 540, 420)
+    tooltip_qss = build_tooltip_qss(T, "ednSetupDoneDialog")
+
+    dlg.setStyleSheet(f"""
+        QDialog#ednSetupDoneDialog {{
+            background-color: {T["bg_dialog"]};
+            color: {T["text_main"]};
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            font-size: 13px;
+        }}
+        #ednSetupDoneDialog QLabel {{
+            color: {T["text_main"]};
+            background: transparent;
+            border: none;
+        }}
+        #ednSetupDoneDialog QPushButton {{
+            background-color: {T["btn_sec_bg"]};
+            color: {T["text_main"]};
+            border: 1px solid {T["btn_sec_border"]};
+            padding: 7px 14px;
+            border-radius: 5px;
+            font-weight: 600;
+            font-size: 12px;
+        }}
+        #ednSetupDoneDialog QPushButton:hover {{
+            background-color: {T["btn_sec_hover"]};
+        }}
+        #ednSetupDoneDialog QPushButton[primary="true"] {{
+            background-color: {T["accent"]};
+            color: {T["accent_text"]};
+            border: none;
+            padding: 8px 18px;
+            font-weight: 700;
+        }}
+        #ednSetupDoneDialog QPushButton[primary="true"]:hover {{
+            background-color: {T["accent_hover"]};
+        }}
+        {tooltip_qss}
+    """)
+
+    layout = QVBoxLayout(dlg)
+    layout.setContentsMargins(20, 18, 20, 18)
+    layout.setSpacing(12)
+
+    title_lbl = QLabel(
+        f"<b style='font-size: 15px; color: {T['success']};'>Configuration terminée avec succès</b>"
+    )
+    layout.addWidget(title_lbl)
+
+    report_lbl = QLabel(report_txt.replace("\n", "<br>"))
+    report_lbl.setWordWrap(True)
+    report_lbl.setStyleSheet(
+        f"background-color: {T['bg_card']}; border: 1px solid {T['border']}; "
+        f"border-radius: 6px; padding: 10px 12px; font-size: 12px; color: {T['text_main']};"
+    )
+    layout.addWidget(report_lbl)
+
+    next_lbl = QLabel(
+        "Votre paquet <b>Anki EDN</b> est prêt. Pour démarrer sans être submergé, "
+        "débloquez maintenant votre premier item étudié (Ctrl+Alt+U)."
+    )
+    next_lbl.setWordWrap(True)
+    layout.addWidget(next_lbl)
+
+    btn_row = QHBoxLayout()
+    close_btn = QPushButton("Fermer")
+    close_btn.clicked.connect(dlg.reject)
+    btn_row.addWidget(close_btn)
+    btn_row.addStretch()
+
+    unlock_btn = QPushButton("Débloquer mon premier item maintenant")
+    unlock_btn.setProperty("primary", True)
+
+    def _launch_unlock():
+        dlg.accept()
+        try:
+            from .unlock_item import show_unlock_item_dialog
+            show_unlock_item_dialog(parent=mw)
         except Exception:
             pass
 
-        self.accept()
+    unlock_btn.clicked.connect(_launch_unlock)
+    btn_row.addWidget(unlock_btn)
+    layout.addLayout(btn_row)
 
-        report_txt = "\n• " + "\n• ".join(reports) if reports else "Aucune option sélectionnée."
-        showInfo(
-            f"Configuration terminée avec succès !\n{report_txt}",
-            parent=self.parent(),
-            title="Assistant Anki EDN"
-        )
+    dlg.exec()
 
 
 def open_setup_assistant_dialog(parent=None, is_startup: bool = False, col=None) -> None:

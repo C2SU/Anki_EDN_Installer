@@ -13,8 +13,9 @@ from aqt.qt import *
 from typing import Callable, Optional, Dict, List
 
 import json
-
 import os
+import re
+import sys
 
 
 
@@ -486,7 +487,11 @@ def register_action(module_id: str, label: str, callback: Callable,
 
                    shortcut: Optional[str] = None, icon: Optional[str] = None,
 
-                   shortcut_key: Optional[str] = None):
+                   shortcut_key: Optional[str] = None,
+
+                   shortcut_context=None,
+
+                   deck_browser_only: bool = False):
 
     """Register a menu action for a module idempotently."""
 
@@ -497,6 +502,10 @@ def register_action(module_id: str, label: str, callback: Callable,
     
 
     action_key = shortcut_key or f"{module_id}_{label}"
+
+    effective_ctx = shortcut_context if shortcut_context is not None else (
+        Qt.ShortcutContext.WindowShortcut if deck_browser_only else Qt.ShortcutContext.ApplicationShortcut
+    )
 
     registry = _get_registry()
 
@@ -512,6 +521,8 @@ def register_action(module_id: str, label: str, callback: Callable,
 
                 act_info["shortcut_key"] = action_key
 
+                act_info["deck_browser_only"] = bool(deck_browser_only)
+
                 found_act = True
 
                 break
@@ -525,6 +536,8 @@ def register_action(module_id: str, label: str, callback: Callable,
                 "shortcut": shortcut,
 
                 "shortcut_key": action_key,
+
+                "deck_browser_only": bool(deck_browser_only),
 
                 "action": None
 
@@ -562,13 +575,41 @@ def register_action(module_id: str, label: str, callback: Callable,
 
                     custom_shortcut = get_shortcut(action_key, shortcut)
 
-                    existing_action.setShortcut(QKeySequence(custom_shortcut))
+                    is_deck_browser = (mw is None or getattr(mw, "state", "deckBrowser") == "deckBrowser")
 
-                    existing_action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+                    seq_str = custom_shortcut if (not deck_browser_only or is_deck_browser) else ""
+
+                    existing_action.setShortcut(QKeySequence(seq_str))
+
+                    ctx = effective_ctx
+
+                    existing_action.setShortcutContext(ctx)
+
+                    if ctx == Qt.ShortcutContext.WindowShortcut and isinstance(mw, QWidget):
+
+                        try:
+
+                            if existing_action not in mw.actions():
+
+                                mw.addAction(existing_action)
+
+                        except Exception:
+
+                            pass
 
                 except Exception:
 
                     pass
+
+            if module_id in registry:
+
+                for act_info in registry[module_id]["actions"]:
+
+                    if act_info.get("label") == label or act_info.get("shortcut_key") == action_key:
+
+                        act_info["action"] = existing_action
+
+                        break
 
             return existing_action
 
@@ -592,9 +633,27 @@ def register_action(module_id: str, label: str, callback: Callable,
 
             custom_shortcut = get_shortcut(action_key, shortcut)
 
-            action.setShortcut(QKeySequence(custom_shortcut))
+            is_deck_browser = (mw is None or getattr(mw, "state", "deckBrowser") == "deckBrowser")
 
-            action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+            seq_str = custom_shortcut if (not deck_browser_only or is_deck_browser) else ""
+
+            action.setShortcut(QKeySequence(seq_str))
+
+            ctx = effective_ctx
+
+            action.setShortcutContext(ctx)
+
+            if ctx == Qt.ShortcutContext.WindowShortcut and isinstance(mw, QWidget):
+
+                try:
+
+                    if action not in mw.actions():
+
+                        mw.addAction(action)
+
+                except Exception:
+
+                    pass
 
             print(f"[shared_menu] Set shortcut '{custom_shortcut}' for {label}")
 
@@ -654,6 +713,8 @@ def register_action(module_id: str, label: str, callback: Callable,
 
             "shortcut_key": action_key,
 
+            "deck_browser_only": bool(deck_browser_only),
+
             "action": action
 
         })
@@ -666,7 +727,9 @@ def register_action(module_id: str, label: str, callback: Callable,
 
 def register_action_shortcut_only(module_id: str, label: str, callback: Optional[Callable] = None, 
 
-                                  shortcut: Optional[str] = None, shortcut_key: Optional[str] = None):
+                                  shortcut: Optional[str] = None, shortcut_key: Optional[str] = None,
+
+                                  shortcut_context=None):
 
     """
 
@@ -724,7 +787,9 @@ def register_action_shortcut_only(module_id: str, label: str, callback: Optional
 
         action.setShortcut(QKeySequence(effective_shortcut))
 
-        action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+        ctx = shortcut_context if shortcut_context is not None else Qt.ShortcutContext.ApplicationShortcut
+
+        action.setShortcutContext(ctx)
 
 
 
@@ -911,6 +976,77 @@ def set_module_enabled(module_id: str, enabled: bool):
 
 
 
+def _apply_shortcut_to_registered_action(shortcut_key: str, new_shortcut: str) -> None:
+    """Apply a resolved or hot-reloaded shortcut to any registered QAction matching `shortcut_key`."""
+    registry = _get_registry()
+    is_deck_browser = (mw is None or getattr(mw, "state", "deckBrowser") == "deckBrowser")
+    base_seq_str = "" if new_shortcut == "<nop>" else (new_shortcut or "")
+    for mod_info in registry.values():
+        for act_info in mod_info.get("actions", []):
+            if act_info.get("shortcut_key") != shortcut_key:
+                continue
+            qact = act_info.get("action")
+            if qact is not None and hasattr(qact, "setShortcut"):
+                try:
+                    seq_str = base_seq_str if (not act_info.get("deck_browser_only") or is_deck_browser) else ""
+                    qact.setShortcut(QKeySequence(seq_str))
+                except Exception:
+                    pass
+
+
+def sync_registered_shortcuts() -> None:
+    """Resynchronize all registered EDN QAction shortcuts after profile/broker initialization."""
+    registry = _get_registry()
+    is_deck_browser = (mw is None or getattr(mw, "state", "deckBrowser") == "deckBrowser")
+    for mod_info in registry.values():
+        for act_info in mod_info.get("actions", []):
+            default_sc = act_info.get("shortcut")
+            action_key = act_info.get("shortcut_key")
+            qact = act_info.get("action")
+            if not default_sc or not action_key or qact is None or not hasattr(qact, "setShortcut"):
+                continue
+            try:
+                effective = get_shortcut(action_key, default_sc)
+                base_seq_str = "" if effective == "<nop>" else (effective or "")
+                seq_str = base_seq_str if (not act_info.get("deck_browser_only") or is_deck_browser) else ""
+                qact.setShortcut(QKeySequence(seq_str))
+            except Exception:
+                pass
+
+
+def _sync_deck_browser_only_shortcuts(new_state: str, old_state: Optional[str] = None) -> None:
+    """Enable deck_browser_only shortcuts only when Anki is on the main deckBrowser screen."""
+    registry = _get_registry()
+    is_deck_browser = (new_state == "deckBrowser")
+    for mod_info in registry.values():
+        for act_info in mod_info.get("actions", []):
+            if not act_info.get("deck_browser_only"):
+                continue
+            default_sc = act_info.get("shortcut")
+            action_key = act_info.get("shortcut_key")
+            qact = act_info.get("action")
+            if not default_sc or not action_key or qact is None or not hasattr(qact, "setShortcut"):
+                continue
+            try:
+                if is_deck_browser:
+                    effective = get_shortcut(action_key, default_sc)
+                    seq_str = "" if effective == "<nop>" else (effective or "")
+                else:
+                    seq_str = ""
+                qact.setShortcut(QKeySequence(seq_str))
+            except Exception:
+                pass
+
+
+def _schedule_sync_registered_shortcuts(*_args, **_kwargs) -> None:
+    """Sync registered shortcuts immediately on profile open and after ShortcutBroker conflict resolution."""
+    sync_registered_shortcuts()
+    try:
+        QTimer.singleShot(400, sync_registered_shortcuts)
+    except Exception:
+        pass
+
+
 def get_shortcut(module_id: str, default: str) -> str:
     """Get custom shortcut or default, with ShortcutBroker arbitration if available."""
     config = get_config()
@@ -931,14 +1067,26 @@ def get_shortcut(module_id: str, default: str) -> str:
             else:
                 scope = "main"
 
-            return broker.claim(
-                action_id=f"edn_{module_id}",
-                label=module_id,
-                scope=scope,
-                preferred=[default],
-                addon_id="anki_edn",
-                addon_name="Anki EDN"
-            )
+            on_change_cb = lambda new_key, _k=module_id: _apply_shortcut_to_registered_action(_k, new_key)
+            try:
+                return broker.claim(
+                    action_id=f"edn_{module_id}",
+                    label=module_id,
+                    scope=scope,
+                    preferred=[default],
+                    addon_id="anki_edn",
+                    addon_name="Anki EDN",
+                    on_change=on_change_cb,
+                )
+            except TypeError:
+                return broker.claim(
+                    action_id=f"edn_{module_id}",
+                    label=module_id,
+                    scope=scope,
+                    preferred=[default],
+                    addon_id="anki_edn",
+                    addon_name="Anki EDN",
+                )
         except Exception:
             pass
 
@@ -1052,9 +1200,131 @@ def _initialize_card_styles_on_start():
 
 
 
+_RE_NID_CANDIDATE = re.compile(
+    r'(?<!\d)\d{10,}(?!\d)|(?<![A-Za-z0-9_-])g_[A-Za-z0-9_-]{4,64}'
+)
+_RE_KBD_CLICKABLE = re.compile(
+    r'<kbd\b[^>]*\bclass=["\'][^"\']*\bclickable_cards\b[^"\']*["\'][^>]*>(.*?)</kbd>',
+    re.IGNORECASE | re.DOTALL,
+)
+_RE_EDN_NID_SPAN = re.compile(
+    r'<span\b([^>]*\bclass=["\'][^"\']*\bedn-nid\b[^"\']*["\'][^>]*)>\s*(\d{10,}|g_[A-Za-z0-9_-]{4,64})\s*</span>',
+    re.IGNORECASE | re.DOTALL,
+)
+_RE_DISPLAY_NONE = re.compile(r'display\s*:\s*none', re.IGNORECASE)
+_RE_HTML_TAGS = re.compile(r'<[^>]+>')
+_BROWSER_NID_MASK_BUILTIN_COLS = frozenset({"noteFld", "question", "answer"})
+_BROWSER_NID_MASK_EXCLUDED_FIELDS = frozenset(
+    {"cartes liées", "cartes liees", "nid", "id", "note id", "card id"}
+)
+
+
+def _is_text_column_for_nid_masking(col_key: str) -> bool:
+    """Return True if the Browser column displays note text where inline NIDs should be hidden."""
+    if col_key in _BROWSER_NID_MASK_BUILTIN_COLS:
+        return True
+    if isinstance(col_key, str) and col_key.startswith("_field_"):
+        field_name = col_key[7:].strip().lower()
+        return field_name not in _BROWSER_NID_MASK_EXCLUDED_FIELDS
+    return False
+
+
+def _extract_hidden_hyperlink_nids(fields) -> set:
+    """Extract NIDs belonging to hidden inline hyperlinks across a note's HTML fields."""
+    hidden_nids = set()
+    for field_html in fields:
+        if not field_html or "edn-nid" not in field_html.lower():
+            continue
+        for m_kbd in _RE_KBD_CLICKABLE.finditer(field_html):
+            inner = m_kbd.group(1)
+            spans = list(_RE_EDN_NID_SPAN.finditer(inner))
+            if not spans:
+                continue
+            remainder = _RE_EDN_NID_SPAN.sub("", inner)
+            has_visible_text = bool(_RE_HTML_TAGS.sub("", remainder).replace("&nbsp;", " ").strip())
+            for m_span in spans:
+                attrs, nid = m_span.group(1), m_span.group(2)
+                if _RE_DISPLAY_NONE.search(attrs) or has_visible_text:
+                    hidden_nids.add(nid)
+        for m_span in _RE_EDN_NID_SPAN.finditer(field_html):
+            if _RE_DISPLAY_NONE.search(m_span.group(1)):
+                hidden_nids.add(m_span.group(2))
+    return hidden_nids
+
+
+def _mask_hyperlink_nids_in_browser_row(item_id, is_notes_mode, row, active_columns) -> None:
+    """Strip hidden inline hyperlink NIDs from Browser text cells."""
+    candidate_indices = []
+    cells = getattr(row, "cells", None)
+    if not cells:
+        return
+    num_cells = len(cells)
+    for idx, col_key in enumerate(active_columns):
+        if idx >= num_cells:
+            break
+        if _is_text_column_for_nid_masking(col_key):
+            cell_text = getattr(cells[idx], "text", None)
+            if cell_text and _RE_NID_CANDIDATE.search(cell_text):
+                candidate_indices.append(idx)
+    if not candidate_indices:
+        return
+
+    col = getattr(mw, "col", None) if mw else None
+    if col is None:
+        return
+    try:
+        if is_notes_mode:
+            note = col.get_note(item_id)
+        else:
+            card = col.get_card(item_id)
+            note = card.note() if card is not None else None
+    except Exception:
+        return
+    if note is None or not getattr(note, "fields", None):
+        return
+
+    hidden_nids = _extract_hidden_hyperlink_nids(note.fields)
+    if not hidden_nids:
+        return
+
+    num_items = [n for n in hidden_nids if not n.startswith("g_")]
+    tok_items = [n for n in hidden_nids if n.startswith("g_")]
+    pat_parts = []
+    if num_items:
+        pat_parts.append(
+            rf'(?<!\d)(?:{"|".join(re.escape(n) for n in sorted(num_items, key=len, reverse=True))})(?!\d)'
+        )
+    if tok_items:
+        pat_parts.append(
+            rf'(?<![A-Za-z0-9_-])(?:{"|".join(re.escape(n) for n in sorted(tok_items, key=len, reverse=True))})'
+        )
+    pat = re.compile("|".join(pat_parts))
+    for idx in candidate_indices:
+        cells[idx].text = pat.sub("", cells[idx].text)
+
+
+def _install_browser_nid_hider() -> None:
+    """Register the Browser NID masking hook once, after other addons' import-time hooks."""
+    if getattr(sys, "_edn_browser_nid_hider_installed", False):
+        return
+    try:
+        from aqt import gui_hooks as _hooks
+    except ImportError:
+        return
+    if hasattr(_hooks, "browser_did_fetch_row"):
+        _hooks.browser_did_fetch_row.append(_mask_hyperlink_nids_in_browser_row)
+        sys._edn_browser_nid_hider_installed = True
+
+
 from aqt import gui_hooks
 
-gui_hooks.profile_did_open.append(_initialize_card_styles_on_start)
+if hasattr(gui_hooks, "profile_did_open"):
+    gui_hooks.profile_did_open.append(_initialize_card_styles_on_start)
+    gui_hooks.profile_did_open.append(_install_browser_nid_hider)
+    gui_hooks.profile_did_open.append(_schedule_sync_registered_shortcuts)
+
+if hasattr(gui_hooks, "state_did_change"):
+    gui_hooks.state_did_change.append(_sync_deck_browser_only_shortcuts)
 
 
 
@@ -1073,4 +1343,35 @@ try:
 except Exception as e:
 
     print(f"[shared_menu] Erreur installation stability_guards: {e}")
+
+
+SHARED_MENU_API_VERSION = 3
+
+
+def publish_shared_menu_api() -> None:
+    """Expose la version la plus récente de l'API shared_menu sur mw sans imposer de dépendance de dossier."""
+    if mw is None:
+        return
+    try:
+        current = getattr(mw, "_edn_shared_menu_api", None)
+        current_ver = int(current.get("version", 0)) if isinstance(current, dict) else 0
+        if SHARED_MENU_API_VERSION >= current_ver:
+            mw._edn_shared_menu_api = {
+                "version": SHARED_MENU_API_VERSION,
+                "register_module": register_module,
+                "register_action": register_action,
+                "register_action_shortcut_only": register_action_shortcut_only,
+                "should_initialize_module": should_initialize_module,
+                "get_edn_menu": get_edn_menu,
+                "get_config": get_config,
+                "save_config": save_config,
+                "get_shortcut": get_shortcut,
+                "open_settings_dialog": open_settings_dialog,
+            }
+    except Exception:
+        pass
+
+
+publish_shared_menu_api()
+
 

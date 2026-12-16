@@ -159,6 +159,15 @@ def test_catalog_shortcuts_and_symbols_ids():
     assert "1762336370" not in symbols_item.get("alt_ids", []), "1762336370 n'est pas un symbole mais un gestionnaire de raccourcis"
 
 
+def test_catalog_contains_fatigue_alert_addon():
+    """Vérifie la présence de l'add-on recommandé Alerte Fatigue & Speed Focus (1071808091)."""
+    fatigue_item = next((item for item in RECOMMENDED_ADDONS_CATALOG if item["id"] == "1071808091"), None)
+    assert fatigue_item is not None
+    assert fatigue_item["is_core_edn"] is False
+    assert fatigue_item["url"] == "https://ankiweb.net/shared/info/1071808091"
+    assert "Anki_EDN_Fatigue_Alert" in fatigue_item.get("alt_ids", [])
+
+
 def test_download_symbols_addon_triggers_edn_symbols_push(fake_mw, monkeypatch, qtbot):
     """Vérifie que le téléchargement de Symbols As You Type (2040501954) déclenche l'import des symboles médicaux."""
     download_addons_mock = MagicMock()

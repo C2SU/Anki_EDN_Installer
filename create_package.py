@@ -21,6 +21,7 @@ EXCLUDES = [
     "test_field_protection.py",
     "test_setup_assistant.py",
     "test_edn_redaction_and_fsrs.py",
+    "test_editor_symbols_picker.py",
     "test_migrate_edn_tags.py",
     "test_nid_repair.py",
     "test_settings_dialog_addon_download.py",

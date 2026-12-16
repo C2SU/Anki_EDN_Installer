@@ -7,74 +7,50 @@ Centralized settings for all EDN modules, Recommended Addons, Card Styles, and L
 """
 
 import os
-
-import json
-
 from aqt import mw
-
 from aqt.qt import *
 
-
-
 try:
-
     from .shared_menu import (
-
         get_registered_modules, is_module_enabled, set_module_enabled,
-
         get_config, save_config, get_multi_window_config, set_multi_window_config,
-
         is_protect_user_edits_enabled, set_protect_user_edits_enabled,
-
-        protect_user_edits_now, show_onboarding_guide, open_setup_assistant_dialog
-
+        protect_user_edits_now,
     )
-
     from .card_styles import (
-
         load_prefs, save_prefs, _push_prefs_to_webview,
-
-        ANKI_FLAGS, FLAG_COLORS, DEFAULT_PREFS
-
+        ANKI_FLAGS, FLAG_COLORS, DEFAULT_PREFS,
     )
-
+    from .ui_theme import (
+        is_dark_mode, get_edn_palette, build_tooltip_qss,
+        hex_to_rgba, clamp_dialog_size, NoWheelComboBox, NoWheelSpinBox,
+    )
 except ImportError:
-
     from shared_menu import (
-
         get_registered_modules, is_module_enabled, set_module_enabled,
-
         get_config, save_config, get_multi_window_config, set_multi_window_config,
-
         is_protect_user_edits_enabled, set_protect_user_edits_enabled,
-
-        protect_user_edits_now, show_onboarding_guide, open_setup_assistant_dialog
-
+        protect_user_edits_now,
     )
-
     from card_styles import (
-
         load_prefs, save_prefs, _push_prefs_to_webview,
-
-        ANKI_FLAGS, FLAG_COLORS, DEFAULT_PREFS
-
+        ANKI_FLAGS, FLAG_COLORS, DEFAULT_PREFS,
     )
-
-
-
-
+    from ui_theme import (
+        is_dark_mode, get_edn_palette, build_tooltip_qss,
+        hex_to_rgba, clamp_dialog_size, NoWheelComboBox, NoWheelSpinBox,
+    )
 
 try:
-    from .fsrs import get_last_fsrs_optimization_timestamp, format_timestamp, record_optimization
+    from .fsrs import get_last_fsrs_optimization_timestamp, format_timestamp
     from .symbols_importer import import_edn_symbols
 except ImportError:
     try:
-        from fsrs import get_last_fsrs_optimization_timestamp, format_timestamp, record_optimization
+        from fsrs import get_last_fsrs_optimization_timestamp, format_timestamp
         from symbols_importer import import_edn_symbols
     except ImportError:
         get_last_fsrs_optimization_timestamp = lambda: None
-        format_timestamp = lambda ts: "Aucune date enregistree"
-        record_optimization = lambda was_optimal=False: None
+        format_timestamp = lambda ts: "Aucune date enregistrée"
         import_edn_symbols = lambda force=False: (True, "OK", 0)
 
 
@@ -249,6 +225,24 @@ RECOMMENDED_ADDONS_CATALOG = [
 
     },
 
+    {
+
+        "id": "1071808091",
+
+        "alt_ids": ["1071808091", "Anki_EDN_Fatigue_Alert", "Alerte Fatigue EDN", "Alerte Fatigue & Speed Focus"],
+
+        "module_id": None,
+
+        "name": "Alerte Fatigue & Speed Focus",
+
+        "description": "Détection de la fatigue en révision, rappels de pause et cadenceur Speed Focus.",
+
+        "url": "https://ankiweb.net/shared/info/1071808091",
+
+        "is_core_edn": False,
+
+    },
+
 ]
 
 
@@ -277,7 +271,9 @@ DEFAULT_LINKED_CARDS_CONFIG = {
 
     ],
 
-    "mirror_link_on_paste": True
+    "mirror_link_on_paste": True,
+
+    "show_preview_nav_bar": True
 
 }
 
@@ -285,294 +281,57 @@ DEFAULT_LINKED_CARDS_CONFIG = {
 
 
 
-def is_dark_mode() -> bool:
-
-    """Détecte si l'interface d'Anki est actuellement en mode sombre."""
-
-    try:
-
-        from aqt.theme import theme_manager
-
-        if theme_manager and hasattr(theme_manager, "night_mode"):
-
-            return bool(theme_manager.night_mode)
-
-    except Exception:
-
-        pass
-
-    try:
-
-        if mw and hasattr(mw, "theme_manager") and hasattr(mw.theme_manager, "night_mode"):
-
-            return bool(mw.theme_manager.night_mode)
-
-    except Exception:
-
-        pass
-
-    try:
-
-        if mw and hasattr(mw, "pm") and hasattr(mw.pm, "night_mode"):
-
-            return bool(mw.pm.night_mode())
-
-    except Exception:
-
-        pass
-
-    try:
-
-        app = QApplication.instance()
-
-        if app:
-
-            bg_col = app.palette().color(QPalette.ColorRole.Window)
-
-            return bg_col.lightness() < 128
-
-    except Exception:
-
-        pass
-
-    return False
-
-
-
-
-
 def get_theme_colors() -> dict:
-
-    """Retourne la palette de couleurs adaptée au thème sombre ou clair."""
-
-    dark = is_dark_mode()
-
-    if dark:
-
-        return {
-
-            "dark": True,
-
-            "bg_dialog": "#1e2227",
-
-            "bg_pane": "#282c34",
-
-            "bg_card": "#21252b",
-
-            "bg_card_hover": "#2c313a",
-
-            "bg_tab": "#1e2227",
-
-            "bg_tab_hover": "#2c313a",
-
-            "bg_tab_selected": "#282c34",
-
-            "border_pane": "#3e4451",
-
-            "border_card": "#373b44",
-
-            "border_card_hover": "#4b5563",
-
-            "border_tab": "#3e4451",
-
-            "border_input": "#3e4451",
-
-            "border_input_hover": "#38bdf8",
-
-            "bg_input": "#1e2227",
-
-            "text_main": "#f1f5f9",
-
-            "text_muted": "#94a3b8",
-
-            "text_dim": "#94a3b8",
-
-            "text_sub": "#cbd5e1",
-
-            "accent": "#38bdf8",
-
-            "accent_hover": "#0284c7",
-
-            "btn_default_bg": "#2c313a",
-
-            "btn_default_hover": "#3e4451",
-
-            "btn_default_text": "#e2e8f0",
-
-            "btn_default_border": "#4b5563",
-
-            "btn_reset_bg": "#2d1518",
-
-            "btn_reset_hover": "#3f171d",
-
-            "btn_reset_text": "#f87171",
-
-            "btn_reset_border": "#7f1d1d",
-
-            "badge_active_bg": "#064e3b",
-
-            "badge_active_text": "#4ade80",
-
-            "badge_active_border": "#059669",
-
-            "badge_disabled_bg": "#451a03",
-
-            "badge_disabled_text": "#fb923c",
-
-            "badge_disabled_border": "#b45309",
-
-            "badge_not_installed_bg": "#172554",
-
-            "badge_not_installed_text": "#60a5fa",
-
-            "badge_not_installed_border": "#1d4ed8",
-
-            "notice_bg": "#052e16",
-
-            "notice_text": "#86efac",
-
-            "notice_border": "#166534",
-
-            "sep_color": "#373b44",
-
-            "scrollbar_thumb": "#4b5563",
-
-            "scrollbar_thumb_hover": "#6b7280",
-
-            "tooltip_bg": "#0f172a",
-
-            "tooltip_text": "#f8fafc",
-
-            "tooltip_border": "#334155",
-
-        }
-
-    else:
-
-        return {
-
-            "dark": False,
-
-            "bg_dialog": "#f8fafc",
-
-            "bg_pane": "#ffffff",
-
-            "bg_card": "#f8fafc",
-
-            "bg_card_hover": "#f1f5f9",
-
-            "bg_tab": "#f1f5f9",
-
-            "bg_tab_hover": "#e2e8f0",
-
-            "bg_tab_selected": "#ffffff",
-
-            "border_pane": "#cbd5e1",
-
-            "border_card": "#e2e8f0",
-
-            "border_card_hover": "#cbd5e1",
-
-            "border_tab": "#cbd5e1",
-
-            "border_input": "#cbd5e1",
-
-            "border_input_hover": "#0284c7",
-
-            "bg_input": "#ffffff",
-
-            "text_main": "#0f172a",
-
-            "text_muted": "#64748b",
-
-            "text_dim": "#64748b",
-
-            "text_sub": "#1e293b",
-
-            "accent": "#0284c7",
-
-            "accent_hover": "#0369a1",
-
-            "btn_default_bg": "#f1f5f9",
-
-            "btn_default_hover": "#e2e8f0",
-
-            "btn_default_text": "#334155",
-
-            "btn_default_border": "#cbd5e1",
-
-            "btn_reset_bg": "#fef2f2",
-
-            "btn_reset_hover": "#fee2e2",
-
-            "btn_reset_text": "#b91c1c",
-
-            "btn_reset_border": "#fca5a5",
-
-            "badge_active_bg": "#dcfce7",
-
-            "badge_active_text": "#15803d",
-
-            "badge_active_border": "#bbf7d0",
-
-            "badge_disabled_bg": "#ffedd5",
-
-            "badge_disabled_text": "#c2410c",
-
-            "badge_disabled_border": "#fed7aa",
-
-            "badge_not_installed_bg": "#e0f2fe",
-
-            "badge_not_installed_text": "#0369a1",
-
-            "badge_not_installed_border": "#bae6fd",
-
-            "notice_bg": "#f0fdf4",
-
-            "notice_text": "#166534",
-
-            "notice_border": "#bbf7d0",
-
-            "sep_color": "#e2e8f0",
-
-            "scrollbar_thumb": "#cbd5e1",
-
-            "scrollbar_thumb_hover": "#94a3b8",
-
-            "tooltip_bg": "#feffc4",
-
-            "tooltip_text": "#000000",
-
-            "tooltip_border": "#cbd5e1",
-
-        }
-
-
-
+    """Retourne la palette de couleurs unifiée adaptée au thème sombre ou clair."""
+    p = get_edn_palette()
+    dark = p["dark"]
+    return {
+        **p,
+        "bg_pane": p["bg_dialog"],
+        "bg_card_hover": p["bg_hover"],
+        "border_pane": p["border"],
+        "border_card": p["border"],
+        "border_card_hover": p["border_strong"],
+        "border_input": p["border"],
+        "border_input_hover": p["accent"],
+        "text_dim": p["text_muted"],
+        "text_sub": p["text_main"],
+        "btn_default_bg": p["btn_sec_bg"],
+        "btn_default_hover": p["btn_sec_hover"],
+        "btn_default_text": p["text_main"],
+        "btn_default_border": p["btn_sec_border"],
+        "btn_reset_bg": p["danger_bg"],
+        "btn_reset_hover": "#3f171d" if dark else "#fee2e2",
+        "btn_reset_text": p["danger"],
+        "btn_reset_border": "#7f1d1d" if dark else "#fca5a5",
+        "badge_active_bg": p["success_bg"],
+        "badge_active_text": p["success"],
+        "badge_active_border": p["success_border"],
+        "badge_disabled_bg": p["warning_bg"],
+        "badge_disabled_text": p["warning"],
+        "badge_disabled_border": p["warning_border"],
+        "badge_not_installed_bg": p["accent_soft"],
+        "badge_not_installed_text": p["accent_link"],
+        "badge_not_installed_border": p["accent"],
+        "notice_bg": p["success_bg"],
+        "notice_text": p["success"] if dark else "#166534",
+        "notice_border": p["success_border"],
+        "sep_color": p["border"],
+        "scrollbar_thumb": p["border_strong"],
+        "scrollbar_thumb_hover": p["text_muted"],
+    }
 
 
 def make_selectable_label(text: str) -> QLabel:
-
-    """Crée un QLabel sélectionnable/copiable sans bordure parasite avec retour à la ligne automatique."""
-
+    """Crée un QLabel sans bordure parasite avec retour à la ligne et liens cliquables."""
     lbl = QLabel(text)
-
     lbl.setTextInteractionFlags(
-
         Qt.TextInteractionFlag.TextSelectableByMouse
-
-        | Qt.TextInteractionFlag.TextSelectableByKeyboard
-
         | Qt.TextInteractionFlag.LinksAccessibleByMouse
-
     )
-
     lbl.setWordWrap(True)
-
     lbl.setOpenExternalLinks(True)
-
     lbl.setStyleSheet("border: none; background: transparent;")
-
     return lbl
 
 
@@ -625,13 +384,7 @@ def create_color_icon(hex_color: str, size: int = 14) -> QIcon:
 
 
 
-class NoWheelComboBox(QComboBox):
 
-    """QComboBox qui ignore la molette de souris pour éviter les changements accidentels lors du défilement."""
-
-    def wheelEvent(self, event):
-
-        event.ignore()
 
 
 
@@ -645,9 +398,8 @@ class EDNSettingsDialog(QDialog):
 
         self.setWindowTitle("Paramètres Anki EDN")
 
-        self.setMinimumWidth(680)
-
-        self.setMinimumHeight(600)
+        self.setMinimumSize(680, 520)
+        clamp_dialog_size(self, 860, 680)
 
         self.T = get_theme_colors()
 
@@ -719,477 +471,400 @@ class EDNSettingsDialog(QDialog):
 
                     mgr.writeConfig(aid, cfg)
 
+        import sys
+        for mod_name in ("Anki_EDN_Lier_les_cartes.linked_cards", "445658251.linked_cards"):
+            mod = sys.modules.get(mod_name)
+            if mod and hasattr(mod, "invalidate_card_script_cache"):
+                try:
+                    mod.invalidate_card_script_cache()
+                except Exception:
+                    pass
+        if "show_preview_nav_bar" in updates:
+            try:
+                if mw and getattr(mw, "reviewer", None) and getattr(mw.reviewer, "web", None):
+                    val_js = "true" if updates["show_preview_nav_bar"] else "false"
+                    mw.reviewer.web.eval(f"window._ednShowPreviewNavBarCfg = {val_js};")
+            except Exception:
+                pass
+
 
 
     def setup_ui(self, initial_tab=0):
-
         T = self.T
         self.setObjectName("ednSettingsDialog")
+        tooltip_qss = build_tooltip_qss(T, "ednSettingsDialog")
 
         self.setStyleSheet(f"""
-
             QDialog#ednSettingsDialog {{
-
                 background-color: {T["bg_dialog"]};
-
                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-
             }}
-
             QDialog#ednSettingsDialog QLabel {{
-
                 border: none;
-
                 background: transparent;
-
                 color: {T["text_main"]};
-
             }}
-
-            QCheckBox {{
-
+            QDialog#ednSettingsDialog QCheckBox {{
                 spacing: 8px;
-
                 color: {T["text_main"]};
-
                 font-size: 13px;
-
                 border: none;
-
                 background: transparent;
-
             }}
-
-            QTabWidget::pane {{
-
-                border: 1px solid {T["border_pane"]};
-
-                background: {T["bg_pane"]};
-
-                border-radius: 8px;
-
-                top: -1px;
-
-            }}
-
-            QTabBar::tab {{
-
-                background: {T["bg_tab"]};
-
-                border: 1px solid {T["border_tab"]};
-
-                border-bottom: none;
-
-                padding: 8px 20px;
-
-                margin-right: 4px;
-
-                border-top-left-radius: 6px;
-
-                border-top-right-radius: 6px;
-
-                font-weight: 600;
-
-                font-size: 13px;
-
+            QDialog#ednSettingsDialog QCheckBox:disabled {{
                 color: {T["text_muted"]};
-
             }}
-
-            QTabBar::tab:selected {{
-
-                background: {T["bg_tab_selected"]};
-
-                border-bottom: 2px solid {T["bg_tab_selected"]};
-
-                color: {T["accent"]};
-
+            QDialog#ednSettingsDialog QCheckBox:focus {{
+                outline: 1px dotted {T["accent"]};
             }}
-
-            QTabBar::tab:hover:!selected {{
-
-                background: {T["bg_tab_hover"]};
-
-                color: {T["text_main"]};
-
+            QDialog#ednSettingsDialog QPushButton:focus {{
+                outline: 2px solid {T["accent"]};
+                outline-offset: 1px;
             }}
-
-            QComboBox {{
-
-                border: 1px solid {T["border_input"]};
-
-                border-radius: 5px;
-
-                padding: 4px 10px;
-
-                background: {T["bg_input"]};
-
-                color: {T["text_main"]};
-
-                min-height: 24px;
-
+            QDialog#ednSettingsDialog QPushButton:disabled {{
+                opacity: 0.55;
+                color: {T["text_muted"]};
             }}
-
-            QComboBox:hover, QComboBox:focus {{
-
-                border-color: {T["border_input_hover"]};
-
+            QDialog#ednSettingsDialog QFrame#ednSidebarPanel {{
+                background-color: {T["bg_subtle"]};
+                border: 1px solid {T["border"]};
+                border-radius: 8px;
             }}
-
-            QComboBox QAbstractItemView {{
-
-                background-color: {T["bg_card"]};
-
-                color: {T["text_main"]};
-
-                selection-background-color: {T["accent"]};
-
-                selection-color: #ffffff;
-
-                border: 1px solid {T["border_pane"]};
-
-            }}
-
-            QSpinBox {{
-
-                border: 1px solid {T["border_input"]};
-
-                border-radius: 5px;
-
-                padding: 3px 8px;
-
-                background: {T["bg_input"]};
-
-                color: {T["text_main"]};
-
-                min-height: 24px;
-
-                font-weight: 600;
-
-            }}
-
-            QSpinBox:hover, QSpinBox:focus {{
-
-                border-color: {T["border_input_hover"]};
-
-            }}
-
-            QLineEdit {{
-
-                background: {T["bg_input"]};
-
-                color: {T["text_main"]};
-
-                border: 1px solid {T["border_input"]};
-
-                border-radius: 4px;
-
-                padding: 3px 8px;
-
-            }}
-
-            QLineEdit:hover, QLineEdit:focus {{
-
-                border-color: {T["border_input_hover"]};
-
-            }}
-
-            QScrollBar:vertical {{
-
+            QDialog#ednSettingsDialog QListWidget#ednSidebar {{
                 background: transparent;
-
-                width: 8px;
-
+                border: none;
+                outline: none;
+                padding: 4px;
+            }}
+            QDialog#ednSettingsDialog QListWidget#ednSidebar::item {{
+                padding: 0px 12px;
                 margin: 0px;
-
-            }}
-
-            QScrollBar::handle:vertical {{
-
-                background: {T["scrollbar_thumb"]};
-
-                min-height: 20px;
-
-                border-radius: 4px;
-
-            }}
-
-            QScrollBar::handle:vertical:hover {{
-
-                background: {T["scrollbar_thumb_hover"]};
-
-            }}
-
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-
-                height: 0px;
-
-                background: none;
-
-            }}
-
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
-
-                background: none;
-
-            }}
-
-            QDialog#ednSettingsDialog QToolTip,
-            QDialog#ednSettingsDialog QTipLabel,
-            QToolTip,
-            CustomLabel,
-            QLabel[customTooltip="true"] {{
-
-                background-color: {T["tooltip_bg"]};
-
-                color: {T["tooltip_text"]};
-
-                border: 1px solid {T["tooltip_border"]};
-
                 border-radius: 6px;
-
-                padding: 8px 12px;
-
-                font-size: 12px;
-
+                color: {T["text_main"]};
+                font-size: 13px;
+                font-weight: 500;
             }}
-
+            QDialog#ednSettingsDialog QListWidget#ednSidebar::item:hover:!selected {{
+                background-color: {T["bg_hover"]};
+            }}
+            QDialog#ednSettingsDialog QListWidget#ednSidebar::item:selected {{
+                background-color: {T["accent_soft"]};
+                color: {T["accent_link"]};
+                font-weight: 700;
+            }}
+            QDialog#ednSettingsDialog QFrame#ednSidebarSep {{
+                border: none;
+                border-top: 1px solid {T["border"]};
+                max-height: 1px;
+                margin: 2px 4px;
+            }}
+            QDialog#ednSettingsDialog QPushButton#ednSidebarShortcutsBtn {{
+                text-align: left;
+                padding: 7px 12px;
+                border-radius: 6px;
+                border: none;
+                background: transparent;
+                color: {T["text_main"]};
+                font-size: 12.5px;
+                font-weight: 600;
+            }}
+            QDialog#ednSettingsDialog QPushButton#ednSidebarShortcutsBtn:hover {{
+                background-color: {T["bg_hover"]};
+            }}
+            QDialog#ednSettingsDialog QWidget#ednSidebarFooter QPushButton {{
+                text-align: left;
+                padding: 5px 12px;
+                border-radius: 6px;
+                border: none;
+                background: transparent;
+                color: {T["text_muted"]};
+                font-size: 12px;
+                font-weight: 500;
+            }}
+            QDialog#ednSettingsDialog QWidget#ednSidebarFooter QPushButton:hover {{
+                background-color: {T["bg_hover"]};
+                color: {T["text_main"]};
+            }}
+            QDialog#ednSettingsDialog QComboBox {{
+                border: 1px solid {T["border_input"]};
+                border-radius: 5px;
+                padding: 4px 10px;
+                background: {T["bg_input"]};
+                color: {T["text_main"]};
+                min-height: 24px;
+            }}
+            QDialog#ednSettingsDialog QComboBox:hover,
+            QDialog#ednSettingsDialog QComboBox:focus {{
+                border-color: {T["border_input_hover"]};
+            }}
+            QDialog#ednSettingsDialog QComboBox:disabled {{
+                background: {T["bg_subtle"]};
+                color: {T["text_muted"]};
+            }}
+            QDialog#ednSettingsDialog QComboBox QAbstractItemView {{
+                background-color: {T["bg_card"]};
+                color: {T["text_main"]};
+                selection-background-color: {T["accent"]};
+                selection-color: {T["accent_text"]};
+                border: 1px solid {T["border_pane"]};
+            }}
+            QDialog#ednSettingsDialog QSpinBox {{
+                border: 1px solid {T["border_input"]};
+                border-radius: 5px;
+                padding: 3px 8px;
+                background: {T["bg_input"]};
+                color: {T["text_main"]};
+                min-height: 24px;
+                font-weight: 600;
+            }}
+            QDialog#ednSettingsDialog QSpinBox:hover,
+            QDialog#ednSettingsDialog QSpinBox:focus {{
+                border-color: {T["border_input_hover"]};
+            }}
+            QDialog#ednSettingsDialog QSpinBox:disabled {{
+                background: {T["bg_subtle"]};
+                color: {T["text_muted"]};
+            }}
+            QDialog#ednSettingsDialog QLineEdit {{
+                background: {T["bg_input"]};
+                color: {T["text_main"]};
+                border: 1px solid {T["border_input"]};
+                border-radius: 4px;
+                padding: 4px 8px;
+            }}
+            QDialog#ednSettingsDialog QLineEdit:hover,
+            QDialog#ednSettingsDialog QLineEdit:focus {{
+                border-color: {T["border_input_hover"]};
+            }}
+            QDialog#ednSettingsDialog QScrollBar:vertical {{
+                background: transparent;
+                width: 8px;
+                margin: 0px;
+            }}
+            QDialog#ednSettingsDialog QScrollBar::handle:vertical {{
+                background: {T["scrollbar_thumb"]};
+                min-height: 20px;
+                border-radius: 4px;
+            }}
+            QDialog#ednSettingsDialog QScrollBar::handle:vertical:hover {{
+                background: {T["scrollbar_thumb_hover"]};
+            }}
+            QDialog#ednSettingsDialog QScrollBar::add-line:vertical,
+            QDialog#ednSettingsDialog QScrollBar::sub-line:vertical,
+            QDialog#ednSettingsDialog QScrollBar::add-page:vertical,
+            QDialog#ednSettingsDialog QScrollBar::sub-page:vertical {{
+                height: 0px;
+                background: none;
+            }}
+            {tooltip_qss}
         """)
 
-        try:
-            from aqt.qt import QToolTip
-            tip_pal = QToolTip.palette()
-            tip_pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(T["tooltip_bg"]))
-            tip_pal.setColor(QPalette.ColorRole.ToolTipText, QColor(T["tooltip_text"]))
-            QToolTip.setPalette(tip_pal)
-        except Exception:
-            pass
-
-
-
         main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(14, 14, 14, 12)
+        main_layout.setSpacing(12)
 
-        main_layout.setContentsMargins(14, 12, 14, 12)
+        # ── Corps principal : Barre latérale 4 sections + Pile de vues ──
+        body_layout = QHBoxLayout()
+        body_layout.setSpacing(14)
 
-        main_layout.setSpacing(10)
+        sidebar_panel = QFrame()
+        sidebar_panel.setObjectName("ednSidebarPanel")
+        sidebar_panel.setFixedWidth(210)
+        sidebar_layout = QVBoxLayout(sidebar_panel)
+        sidebar_layout.setContentsMargins(10, 12, 10, 10)
+        sidebar_layout.setSpacing(10)
 
-
-
-        # ── Tab widget ──
-
-        self.tab_widget = QTabWidget()
-
-
-
-        # Logo incrusté à droite des onglets avec support HiDPI net et non pixélisé
-
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(6, 2, 6, 4)
+        brand_row.setSpacing(8)
         logo_path = os.path.join(os.path.dirname(__file__), "logo.png")
-
         if os.path.exists(logo_path):
-
-            logo_container = QWidget()
-
-            logo_container.setStyleSheet("background: transparent;")
-
-            logo_layout = QHBoxLayout(logo_container)
-
-            logo_layout.setContentsMargins(0, 0, 8, 0)
-
-            logo_layout.setSpacing(4)
-
             logo_label = QLabel()
-
             pixmap = QPixmap(logo_path)
-
             if not pixmap.isNull():
-
                 dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 1.0
-
                 if dpr <= 0:
-
                     dpr = 1.0
-
-                target_size = 28
-
+                target_size = 26
                 scaled_pixmap = pixmap.scaled(
-
                     int(target_size * dpr),
-
                     int(target_size * dpr),
-
                     Qt.AspectRatioMode.KeepAspectRatio,
-
-                    Qt.TransformationMode.SmoothTransformation
-
+                    Qt.TransformationMode.SmoothTransformation,
                 )
-
                 scaled_pixmap.setDevicePixelRatio(dpr)
-
                 logo_label.setPixmap(scaled_pixmap)
-
                 logo_label.setFixedSize(target_size, target_size)
-
                 logo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                brand_row.addWidget(logo_label)
+        brand_title = QLabel("Paramètres EDN")
+        brand_title.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {T['text_main']};")
+        brand_row.addWidget(brand_title)
+        brand_row.addStretch()
+        sidebar_layout.addLayout(brand_row)
 
-                logo_layout.addWidget(logo_label)
+        self.sidebar_list = QListWidget()
+        self.sidebar_list.setObjectName("ednSidebar")
+        self.sidebar_list.setSpacing(4)
+        self.sidebar_list.setUniformItemSizes(True)
 
-            self.tab_widget.setCornerWidget(logo_container, Qt.Corner.TopRightCorner)
+        self.section_stack = QStackedWidget()
 
+        def _add_nav_item(label: str) -> QListWidgetItem:
+            nav_item = QListWidgetItem(label)
+            nav_item.setSizeHint(QSize(0, 38))
+            self.sidebar_list.addItem(nav_item)
+            return nav_item
 
+        # Section 0 : Add-ons
+        addons_page = self._build_addons_tab()
+        self.section_stack.addWidget(addons_page)
+        _add_nav_item("Add-ons")
 
-        # Tab 1: Modules & Addons
+        # Section 1 : Outils & Maintenance
+        tools_page = self._build_tools_tab()
+        self.section_stack.addWidget(tools_page)
+        _add_nav_item("Outils & Maintenance")
 
-        modules_tab = self._build_addons_tab()
+        # Section 2 : Réglages Cartes
+        cards_page = self._build_cards_tab()
+        self.section_stack.addWidget(cards_page)
+        _add_nav_item("Réglages Cartes")
 
-        self.tab_widget.addTab(modules_tab, "Addons et Outils")
-
-
-
-        # Tab 2: Card Styles
-
-        cards_tab = self._build_cards_tab()
-
-        self.tab_widget.addTab(cards_tab, "Réglages Cartes")
-
-
-
-        # Tab 3: Linked Cards (Dynamic)
-
+        # Section 3 : Lier les cartes (conditionnel)
         self.linked_cards_tab = self._build_linked_cards_tab()
-
+        self.section_stack.addWidget(self.linked_cards_tab)
+        self._linked_cards_nav_item = _add_nav_item("Lier les cartes")
         self._update_linked_cards_tab_visibility()
 
+        self.sidebar_list.currentRowChanged.connect(self.section_stack.setCurrentIndex)
+        target_idx = initial_tab if 0 <= initial_tab < self.sidebar_list.count() else 0
+        if target_idx == 3 and self._linked_cards_nav_item.isHidden():
+            target_idx = 0
+        self.sidebar_list.setCurrentRow(target_idx)
 
+        sidebar_layout.addWidget(self.sidebar_list, 1)
 
-        # Tab 4: Filtered Decks (omis dans les paramètres car accessible via son GUI dédié Ctrl+Alt+F)
+        sidebar_sep1 = QFrame()
+        sidebar_sep1.setObjectName("ednSidebarSep")
+        sidebar_sep1.setFrameShape(QFrame.Shape.HLine)
+        sidebar_layout.addWidget(sidebar_sep1)
+
+        self.sidebar_shortcuts_btn = QPushButton("Raccourcis clavier...")
+        self.sidebar_shortcuts_btn.setObjectName("ednSidebarShortcutsBtn")
+        self.sidebar_shortcuts_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sidebar_shortcuts_btn.setToolTip("Personnaliser les raccourcis clavier des outils Anki EDN.")
+        self.sidebar_shortcuts_btn.clicked.connect(self.open_shortcuts_dialog)
+        sidebar_layout.addWidget(self.sidebar_shortcuts_btn)
+
+        sidebar_sep2 = QFrame()
+        sidebar_sep2.setObjectName("ednSidebarSep")
+        sidebar_sep2.setFrameShape(QFrame.Shape.HLine)
+        sidebar_layout.addWidget(sidebar_sep2)
+
+        sidebar_footer = QWidget()
+        sidebar_footer.setObjectName("ednSidebarFooter")
+        sidebar_footer_layout = QVBoxLayout(sidebar_footer)
+        sidebar_footer_layout.setContentsMargins(0, 0, 0, 0)
+        sidebar_footer_layout.setSpacing(2)
+
+        def _make_sidebar_link(label: str, obj_name: str, tip: str, url: str) -> QPushButton:
+            btn = QPushButton(label)
+            btn.setObjectName(obj_name)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip(tip)
+            btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
+            sidebar_footer_layout.addWidget(btn)
+            return btn
+
+        self.sidebar_discord_btn = _make_sidebar_link(
+            "Discord ↗",
+            "ednSidebarDiscordBtn",
+            "Rejoindre le serveur Discord communautaire Anki EDN.",
+            "https://discord.gg/2A7zHAEBYt",
+        )
+        self.sidebar_website_btn = _make_sidebar_link(
+            "Tutoriel / Site ↗",
+            "ednSidebarWebsiteBtn",
+            "Ouvrir le guide officiel Anki EDN dans votre navigateur.",
+            "https://c2su.github.io/Anki_EDN/Anki_EDN.html",
+        )
+        self.sidebar_github_btn = _make_sidebar_link(
+            "GitHub ↗",
+            "ednSidebarGithubBtn",
+            "Consulter le dépôt GitHub C2SU / Anki EDN.",
+            "https://github.com/C2SU",
+        )
+
+        sidebar_layout.addWidget(sidebar_footer)
+        body_layout.addWidget(sidebar_panel)
+        body_layout.addWidget(self.section_stack, 1)
+        main_layout.addLayout(body_layout, 1)
 
         self.filtered_decks_tab = None
 
-
-
-        if initial_tab < self.tab_widget.count():
-
-            self.tab_widget.setCurrentIndex(initial_tab)
-
-        main_layout.addWidget(self.tab_widget, 1)
-
-
-
-        # ── Bottom buttons ──
-
+        # ── Pied de page unifié ──
         button_layout = QHBoxLayout()
+        button_layout.setSpacing(10)
 
-
-
-        reset_defaults_btn = QPushButton("Rétablir les paramètres par défaut")
-
+        reset_defaults_btn = QPushButton("Rétablir par défaut")
+        reset_defaults_btn.setToolTip("Réinitialise toutes les options visuelles et paramètres EDN aux valeurs d'origine.")
         reset_defaults_btn.setStyleSheet(f"""
-
             QPushButton {{
-
                 background-color: {T["btn_reset_bg"]};
-
                 color: {T["btn_reset_text"]};
-
                 border: 1px solid {T["btn_reset_border"]};
-
                 padding: 8px 16px;
-
                 border-radius: 6px;
-
                 font-weight: 600;
-
                 font-size: 12px;
-
             }}
-
             QPushButton:hover {{
-
                 background-color: {T["btn_reset_hover"]};
-
                 border-color: {T["btn_reset_text"]};
-
             }}
-
         """)
-
         reset_defaults_btn.clicked.connect(self.reset_to_defaults)
-
         button_layout.addWidget(reset_defaults_btn)
-
         button_layout.addStretch()
 
-
-
         cancel_btn = QPushButton("Annuler")
-
+        cancel_btn.setToolTip("Ferme la fenêtre sans enregistrer les modifications en attente.")
         cancel_btn.setStyleSheet(f"""
-
             QPushButton {{
-
                 background-color: {T["btn_default_bg"]};
-
                 color: {T["btn_default_text"]};
-
                 border: 1px solid {T["btn_default_border"]};
-
                 padding: 8px 18px;
-
                 border-radius: 6px;
-
                 font-weight: 600;
-
             }}
-
             QPushButton:hover {{
-
                 background-color: {T["btn_default_hover"]};
-
                 color: {T["text_main"]};
-
             }}
-
         """)
-
         cancel_btn.clicked.connect(self.reject)
-
         button_layout.addWidget(cancel_btn)
 
-
-
-        save_btn = QPushButton("Valider et Sauvegarder")
-
+        save_btn = QPushButton("Enregistrer")
+        save_btn.setDefault(True)
+        save_btn.setToolTip("Enregistre et applique immédiatement toutes vos préférences Anki EDN.")
         save_btn.setStyleSheet(f"""
-
             QPushButton {{
-
                 background-color: {T["accent"]};
-
-                color: white;
-
+                color: {T["accent_text"]};
                 padding: 8px 22px;
-
                 border: none;
-
                 border-radius: 6px;
-
-                font-weight: bold;
-
+                font-weight: 700;
             }}
-
             QPushButton:hover {{
-
                 background-color: {T["accent_hover"]};
-
             }}
-
         """)
-
         save_btn.clicked.connect(self.save_and_apply)
-
         button_layout.addWidget(save_btn)
-
-
 
         main_layout.addLayout(button_layout)
 
@@ -1303,52 +978,51 @@ class EDNSettingsDialog(QDialog):
 
 
 
-        # Details
+        # Details (nom + lien AnkiWeb + description visible)
+        details_col = QVBoxLayout()
+        details_col.setContentsMargins(0, 0, 0, 0)
+        details_col.setSpacing(2)
 
-        name_html = f"<a href='{item['url']}' style='color: {T['accent']}; text-decoration: none; font-weight: 600; font-size: 13px;'>{item['name']}</a>"
-
+        name_html = f"<a href='{item['url']}' style='color: {T['accent_link']}; text-decoration: none; font-weight: 600; font-size: 13px;'>{item['name']}</a>"
         name_lbl = make_selectable_label(name_html)
+        details_col.addWidget(name_lbl)
 
-        card_layout.addWidget(name_lbl, 1)
+        desc_lbl = QLabel(item.get("description", ""))
+        desc_lbl.setWordWrap(True)
+        desc_lbl.setStyleSheet(f"font-size: 11.5px; color: {T['text_muted']};")
+        details_col.addWidget(desc_lbl)
 
+        card_layout.addLayout(details_col, 1)
 
-
-        # Status Badge
-
+        # Badge de statut : affiché uniquement pour les états nécessitant une action
         if status == "installed_active":
-
             badge_text = "Actif"
-
             badge_style = f"background: {T['badge_active_bg']}; color: {T['badge_active_text']}; border: 1px solid {T['badge_active_border']};"
-
         elif status == "installed_disabled":
-
             badge_text = "Désactivé"
-
             badge_style = f"background: {T['badge_disabled_bg']}; color: {T['badge_disabled_text']}; border: 1px solid {T['badge_disabled_border']};"
-
         else:
-
             badge_text = "Non installé"
-
             badge_style = f"background: {T['badge_not_installed_bg']}; color: {T['badge_not_installed_text']}; border: 1px solid {T['badge_not_installed_border']};"
 
-
-
         badge = QLabel(f"<span style='padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: bold; {badge_style}'>{badge_text}</span>")
-
         badge.setStyleSheet("border: none; background: transparent;")
-
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
+        badge.setVisible(status != "installed_active")
         card_layout.addWidget(badge)
 
         if item.get("id") == "2040501954":
             import_btn = QPushButton("Importer symboles")
+            import_btn.setEnabled(status != "not_installed")
+            import_btn.setToolTip(
+                "Importe les symboles et abréviations médicales EDN dans Symbols As You Type."
+                if status != "not_installed"
+                else "Installez d'abord Symbols As You Type pour importer les symboles EDN."
+            )
             import_btn.setStyleSheet(f"""
                 QPushButton {{
                     font-size: 11px;
-                    padding: 2px 7px;
+                    padding: 3px 8px;
                     border: 1px solid {T['border_card']};
                     border-radius: 4px;
                     background-color: {T['btn_default_bg']};
@@ -1362,9 +1036,9 @@ class EDNSettingsDialog(QDialog):
                 ok, msg, cnt = import_edn_symbols(force=True)
                 from aqt.utils import tooltip, showInfo
                 if ok:
-                    tooltip(msg, period=3000)
+                    tooltip(msg, period=3000, parent=self)
                 else:
-                    showInfo(msg)
+                    showInfo(msg, parent=self)
             import_btn.clicked.connect(_quick_import)
             card_layout.addWidget(import_btn)
 
@@ -1413,31 +1087,23 @@ class EDNSettingsDialog(QDialog):
             )
 
             def _card_mouse_press(event):
-
                 try:
-
                     pos = event.pos() if hasattr(event, "pos") else None
-
                     child = card_frame.childAt(pos) if pos is not None else None
-
                 except Exception:
-
                     child = None
 
-                if child != cb and not (child and child.inherits("QCheckBox")):
-
+                # Ne pas déclencher le téléchargement lors d'un clic sur le lien AnkiWeb ou un bouton
+                if child is not name_lbl and child != cb and not (
+                    child and (child.inherits("QCheckBox") or child.inherits("QPushButton"))
+                ):
                     if row_data.get("status") == "not_installed" and not cb.isChecked():
-
                         cb.setChecked(True)
-
                         self._on_addon_cb_clicked(True, item, cb, badge, row_data, card_frame)
 
                 try:
-
                     QFrame.mousePressEvent(card_frame, event)
-
                 except TypeError:
-
                     pass
 
             card_frame.mousePressEvent = _card_mouse_press
@@ -1540,63 +1206,36 @@ class EDNSettingsDialog(QDialog):
 
 
 
-        # Verrouiller temporairement pour éviter les doubles clics
-
+        # Verrouiller temporairement pour éviter les doubles clics et afficher l'état en cours
         cb.setEnabled(False)
-
+        T = self.T
+        badge_dl_style = f"background: {T['badge_not_installed_bg']}; color: {T['badge_not_installed_text']}; border: 1px solid {T['badge_not_installed_border']};"
+        badge.setText(f"<span style='padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: bold; {badge_dl_style}'>Téléchargement...</span>")
+        badge.setVisible(True)
         if card_frame:
-
             card_frame.setEnabled(False)
 
-
-
         def _on_download_done(log):
-
             cb.setEnabled(True)
-
             if card_frame:
-
                 card_frame.setEnabled(True)
 
-
-
             has_success = False
-
             for entry in log:
-
                 res = entry[1] if isinstance(entry, (tuple, list)) and len(entry) > 1 else entry
-
                 if (InstallOk and isinstance(res, InstallOk)) or type(res).__name__ == "InstallOk":
-
                     has_success = True
-
                     break
-
                 elif not isinstance(res, Exception) and getattr(res, "name", None):
-
                     has_success = True
-
                     break
-
-
 
             if has_success:
-
                 row_data["status"] = "installed_active"
-
                 row_data["matched_id"] = str(aid_int)
-
                 cb.setChecked(True)
-
                 cb.setToolTip(f"Activer / Désactiver {item['name']}")
-
-
-
-                T = self.T
-
-                badge_style = f"background: {T['badge_active_bg']}; color: {T['badge_active_text']}; border: 1px solid {T['badge_active_border']};"
-
-                badge.setText(f"<span style='padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: bold; {badge_style}'>Actif</span>")
+                badge.setVisible(False)
 
 
 
@@ -1639,8 +1278,10 @@ class EDNSettingsDialog(QDialog):
                 )
 
             else:
-
                 cb.setChecked(False)
+                badge_err_style = f"background: {T['badge_not_installed_bg']}; color: {T['badge_not_installed_text']}; border: 1px solid {T['badge_not_installed_border']};"
+                badge.setText(f"<span style='padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: bold; {badge_err_style}'>Non installé</span>")
+                badge.setVisible(True)
 
                 try:
 
@@ -1661,436 +1302,306 @@ class EDNSettingsDialog(QDialog):
 
 
     def _build_addons_tab(self) -> QWidget:
-
+        """Section 0 : Add-ons essentiels et recommandés + liens communautaires."""
         T = self.T
-
         widget = QWidget()
-
         layout = QVBoxLayout(widget)
-
-        layout.setContentsMargins(14, 14, 14, 14)
-
+        layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(10)
 
-
-
         scroll = QScrollArea()
-
         scroll.setWidgetResizable(True)
-
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-        scroll.setStyleSheet("background: transparent; border: none;")
-
-
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
 
         container = QWidget()
-
-        container.setStyleSheet("background: transparent;")
-
+        container.setObjectName("scrollContent")
+        container.setStyleSheet("QWidget#scrollContent { background: transparent; }")
         container_layout = QVBoxLayout(container)
-
-        container_layout.setContentsMargins(0, 0, 4, 0)
-
+        container_layout.setContentsMargins(0, 0, 6, 0)
         container_layout.setSpacing(8)
 
-
-
         self.addon_rows = []
-
         self.restart_needed = False
-
         self.module_checkboxes = {}
 
-
-
         core_addons = [item for item in RECOMMENDED_ADDONS_CATALOG if item.get("is_core_edn")]
-
         rec_addons = [item for item in RECOMMENDED_ADDONS_CATALOG if not item.get("is_core_edn")]
 
-
-
-        # Section 1 : Add-ons essentiels EDN
-
         core_header = make_selectable_label(
-
-            f"<span style='font-size: 13.5px; font-weight: bold; color: {T['text_main']};'>Add-ons essentiels EDN</span>"
-
+            f"<span style='font-size: 14px; font-weight: 700; color: {T['text_main']};'>Add-ons essentiels EDN</span>"
         )
-
         container_layout.addWidget(core_header)
 
-
-
         for item in core_addons:
+            container_layout.addWidget(self._create_addon_card(item))
 
-            card = self._create_addon_card(item)
-
-            container_layout.addWidget(card)
-
-
-
-        container_layout.addSpacing(6)
-
-
-
-        # Section 2 : Add-ons recommandés
+        container_layout.addSpacing(8)
 
         rec_header = make_selectable_label(
-
-            f"<span style='font-size: 13.5px; font-weight: bold; color: {T['text_main']};'>Add-ons recommandés</span>"
-
+            f"<span style='font-size: 14px; font-weight: 700; color: {T['text_main']};'>Add-ons recommandés</span>"
         )
-
         container_layout.addWidget(rec_header)
 
-
-
         for item in rec_addons:
+            container_layout.addWidget(self._create_addon_card(item))
 
-            card = self._create_addon_card(item)
+        container_layout.addStretch()
+        scroll.setWidget(container)
+        layout.addWidget(scroll, 1)
+        return widget
 
-            container_layout.addWidget(card)
+    def _build_tools_tab(self) -> QWidget:
+        """Section 1 : Outils, rédaction, protection AnkiCollab, FSRS et maintenance NID."""
+        T = self.T
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(10)
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
 
+        container = QWidget()
+        container.setObjectName("scrollContent")
+        container.setStyleSheet("QWidget#scrollContent { background: transparent; }")
+        container_layout = QVBoxLayout(container)
+        container_layout.setContentsMargins(0, 0, 6, 0)
+        container_layout.setSpacing(10)
 
-        # Section 3 : Gestion multi-fenêtres
-
-        container_layout.addSpacing(6)
-
-        mw_header = make_selectable_label(
-
-            f"<span style='font-size: 13.5px; font-weight: bold; color: {T['text_main']};'>Gestion multi-fenêtres</span>"
-
-        )
-
-        container_layout.addWidget(mw_header)
-
-
-
-        mw_frame = QFrame()
-
-        mw_frame.setStyleSheet(f"""
-
+        card_qss = f"""
             QFrame {{
-
                 background-color: {T["bg_card"]};
-
                 border: 1px solid {T["border_card"]};
-
                 border-radius: 6px;
-
             }}
+        """
+        sec_btn_qss = f"""
+            QPushButton {{
+                background-color: {T['btn_default_bg']};
+                color: {T['btn_default_text']};
+                border: 1px solid {T['btn_default_border']};
+                padding: 6px 12px;
+                border-radius: 5px;
+                font-weight: 600;
+                font-size: 12px;
+            }}
+            QPushButton:hover {{
+                background-color: {T['btn_default_hover']};
+                color: {T['text_main']};
+            }}
+        """
 
-        """)
-
+        # ── Gestion multi-fenêtres ──
+        container_layout.addWidget(make_selectable_label(
+            f"<span style='font-size: 14px; font-weight: 700; color: {T['text_main']};'>Gestion multi-fenêtres</span>"
+        ))
+        mw_frame = QFrame()
+        mw_frame.setStyleSheet(card_qss)
         mw_frame_layout = QVBoxLayout(mw_frame)
-
         mw_frame_layout.setContentsMargins(14, 10, 14, 10)
-
         mw_frame_layout.setSpacing(8)
-
-
-
-        mw_desc = make_selectable_label(
-
+        mw_frame_layout.addWidget(make_selectable_label(
             f"<span style='font-size: 11.5px; color: {T['text_muted']};'>"
-
             "Permet d'ouvrir plusieurs fenêtres simultanées au lieu de ramener la fenêtre existante au premier plan."
-
             "</span>"
-
-        )
-
-        mw_frame_layout.addWidget(mw_desc)
-
-
-
-        self.cb_mw_browser = QCheckBox("Navigateur de cartes (Browser)")
-
+        ))
+        self.cb_mw_browser = QCheckBox("Navigateur de cartes")
         self.cb_mw_browser.setChecked(self.multi_window_cfg.get("browser", True))
-
         self.cb_mw_browser.setToolTip("Permet d'ouvrir plusieurs fenêtres du navigateur de cartes en parallèle.")
-
         mw_frame_layout.addWidget(self.cb_mw_browser)
 
-
-
-        self.cb_mw_add_cards = QCheckBox("Ajout de cartes (AddCards)")
-
+        self.cb_mw_add_cards = QCheckBox("Fenêtre d'ajout de cartes")
         self.cb_mw_add_cards.setChecked(self.multi_window_cfg.get("add_cards", True))
-
         self.cb_mw_add_cards.setToolTip("Permet d'ouvrir plusieurs fenêtres d'ajout de cartes en parallèle.")
-
         mw_frame_layout.addWidget(self.cb_mw_add_cards)
 
-
-
-        self.cb_mw_edit_current = QCheckBox("Édition de la carte en cours (EditCurrent - déconseillé pendant la révision)")
-
+        self.cb_mw_edit_current = QCheckBox("Édition de la carte en cours (déconseillé pendant la révision)")
         self.cb_mw_edit_current.setChecked(self.multi_window_cfg.get("edit_current", False))
-
         self.cb_mw_edit_current.setToolTip(
-
-            "Permet d'ouvrir plusieurs fenêtres d'édition 'E' pendant les révisions.\n"
-
-            "Désactivé par défaut pour préserver la stabilité du focus et éviter les conflits de synchronisation."
-
+            "Permet d'ouvrir plusieurs fenêtres d'édition « E » pendant les révisions.\n"
+            "Désactivé par défaut pour préserver la stabilité du focus et éviter les conflits."
         )
-
         mw_frame_layout.addWidget(self.cb_mw_edit_current)
-
-
-
         container_layout.addWidget(mw_frame)
 
-
-
-        # Section 3b : Interface & Outils EDN
-
-        container_layout.addSpacing(6)
-
-        tools_header = make_selectable_label(
-
-            f"<span style='font-size: 13.5px; font-weight: bold; color: {T['text_main']};'>Interface & Outils EDN</span>"
-
-        )
-
-        container_layout.addWidget(tools_header)
-
-
-
+        # ── Interface & Outils EDN ──
+        container_layout.addWidget(make_selectable_label(
+            f"<span style='font-size: 14px; font-weight: 700; color: {T['text_main']};'>Interface & Outils EDN</span>"
+        ))
         tools_frame = QFrame()
-
-        tools_frame.setStyleSheet(f"""
-
-            QFrame {{
-
-                background-color: {T["bg_card"]};
-
-                border: 1px solid {T["border_card"]};
-
-                border-radius: 6px;
-
-            }}
-
-        """)
-
+        tools_frame.setStyleSheet(card_qss)
         tools_frame_layout = QVBoxLayout(tools_frame)
-
         tools_frame_layout.setContentsMargins(14, 10, 14, 10)
-
         tools_frame_layout.setSpacing(8)
-
-
-
-        self.cb_enable_unlock_item = QCheckBox(
-            "Afficher l'outil « Débloquer un item étudié » (accueil, menu EDN et paquets filtrés)"
-        )
-
+        self.cb_enable_unlock_item = QCheckBox("Afficher l'outil « Débloquer un item étudié »")
         self.cb_enable_unlock_item.setChecked(self.prefs.get("enableUnlockItemTool", True))
-
         self.cb_enable_unlock_item.setToolTip(
             "Affiche ou masque le bouton « Débloquer un item étudié » sur l'écran d'accueil, "
             "dans le menu EDN et dans le générateur de paquets filtrés."
         )
-
         tools_frame_layout.addWidget(self.cb_enable_unlock_item)
-
         container_layout.addWidget(tools_frame)
 
+        # ── Encadré « Actions rapides EDN » ──
+        try:
+            from .filtered_decks import load_filtered_decks_settings
+            fd_settings = load_filtered_decks_settings()
+        except Exception:
+            try:
+                from filtered_decks import load_filtered_decks_settings
+                fd_settings = load_filtered_decks_settings()
+            except Exception:
+                fd_settings = {}
 
+        container_layout.addWidget(make_selectable_label(
+            f"<span style='font-size: 14px; font-weight: 700; color: {T['text_main']};'>Encadré « Actions rapides EDN »</span>"
+        ))
+        qa_frame = QFrame()
+        qa_frame.setStyleSheet(card_qss)
+        qa_layout = QVBoxLayout(qa_frame)
+        qa_layout.setContentsMargins(14, 10, 14, 10)
+        qa_layout.setSpacing(6)
+        qa_layout.addWidget(make_selectable_label(
+            f"<span style='font-size: 11.5px; color: {T['text_muted']};'>"
+            "Choisissez les boutons et options affichés dans l'encadré d'aperçu des paquets filtrés EDN."
+            "</span>"
+        ))
+
+        self.cb_qa_browse = QCheckBox("Voir dans l'explorateur")
+        self.cb_qa_browse.setChecked(bool(fd_settings.get("quick_actions_show_browse", True)))
+        qa_layout.addWidget(self.cb_qa_browse)
+
+        self.cb_qa_unsuspend_a = QCheckBox("Dé-suspendre rangs A")
+        self.cb_qa_unsuspend_a.setChecked(bool(fd_settings.get("quick_actions_show_unsuspend_a", True)))
+        qa_layout.addWidget(self.cb_qa_unsuspend_a)
+
+        self.cb_qa_unsuspend_all = QCheckBox("Dé-suspendre tout")
+        self.cb_qa_unsuspend_all.setChecked(bool(fd_settings.get("quick_actions_show_unsuspend_all", True)))
+        qa_layout.addWidget(self.cb_qa_unsuspend_all)
+
+        self.cb_qa_scaffold = QCheckBox("Tri intelligent + Learn Now")
+        self.cb_qa_scaffold.setChecked(bool(fd_settings.get("quick_actions_show_scaffold_learn_now", True)))
+        qa_layout.addWidget(self.cb_qa_scaffold)
+
+        self.cb_qa_ordered_start = QCheckBox("Révision ordonnée et reprise d'enchaînement")
+        self.cb_qa_ordered_start.setChecked(bool(fd_settings.get("quick_actions_show_ordered_start", True)))
+        qa_layout.addWidget(self.cb_qa_ordered_start)
+
+        self.cb_qa_sort_toggle = QCheckBox("Bouton de tri des items (Cartes ↓ / Numéro)")
+        self.cb_qa_sort_toggle.setChecked(bool(fd_settings.get("quick_actions_show_sort_toggle", True)))
+        qa_layout.addWidget(self.cb_qa_sort_toggle)
+
+        self.cb_qa_ordered_options = QCheckBox("Options de révision ordonnée (bandeau intégré, toutes matières)")
+        self.cb_qa_ordered_options.setChecked(bool(fd_settings.get("quick_actions_show_ordered_options", True)))
+        qa_layout.addWidget(self.cb_qa_ordered_options)
+
+        container_layout.addWidget(qa_frame)
 
         # ── Protection des modifications (AnkiCollab) ──
-
-        protect_header = make_selectable_label(
-
-            f"<b style='font-size: 13px; color: {T['text_main']};'>Protection des modifications (AnkiCollab)</b>"
-
-        )
-
-        container_layout.addWidget(protect_header)
-
-
-
+        container_layout.addWidget(make_selectable_label(
+            f"<span style='font-size: 14px; font-weight: 700; color: {T['text_main']};'>Protection des modifications (AnkiCollab)</span>"
+        ))
         protect_frame = QFrame()
-
-        protect_frame.setStyleSheet(f"""
-
-            QFrame {{
-
-                background-color: {T["bg_card"]};
-
-                border: 1px solid {T["border_card"]};
-
-                border-radius: 6px;
-
-            }}
-
-        """)
-
+        protect_frame.setStyleSheet(card_qss)
         protect_frame_layout = QVBoxLayout(protect_frame)
-
         protect_frame_layout.setContentsMargins(14, 10, 14, 10)
-
         protect_frame_layout.setSpacing(8)
-
-
-
-        protect_desc = make_selectable_label(
-
+        protect_frame_layout.addWidget(make_selectable_label(
             f"<span style='font-size: 11.5px; color: {T['text_muted']};'>"
-
-            "Préserve vos modifications personnelles (recto, verso, notes) lors des mises à jour du deck partagé "
-
-            "AnkiCollab en appliquant automatiquement les étiquettes 'AnkiCollab_Protect::<Champ>' lors de l'édition. "
-
-            "Le champ 'Erreurs faites' reste libre et exclu car strictement personnel."
-
+            "Préserve vos modifications personnelles lors des mises à jour AnkiCollab via les étiquettes "
+            "<code>AnkiCollab_Protect::&lt;Champ&gt;</code>. Le champ « Erreurs faites » reste libre car personnel."
             "</span>"
-
-        )
-
-        protect_frame_layout.addWidget(protect_desc)
-
-
-
-        self.cb_protect_user_edits = QCheckBox("Protéger automatiquement les champs modifiés par l'utilisateur lors de l'édition et des mises à jour")
-
+        ))
+        self.cb_protect_user_edits = QCheckBox("Protéger automatiquement les champs modifiés lors de l'édition")
         self.cb_protect_user_edits.setChecked(is_protect_user_edits_enabled())
-
         self.cb_protect_user_edits.setToolTip(
-
-            "Empêche l'écrasement de vos personnalisations lors des mises à jour AnkiCollab.\n"
-
-            "Désactivé nativement pour préserver le comportement par défaut."
-
+            "Empêche l'écrasement de vos personnalisations lors des mises à jour AnkiCollab."
         )
-
         protect_frame_layout.addWidget(self.cb_protect_user_edits)
 
-
-
         protect_btn_row = QHBoxLayout()
-
         self.btn_protect_now = QPushButton("Protéger maintenant les champs modifiés")
-
-        self.btn_protect_now.setStyleSheet(f"""
-
-            QPushButton {{
-
-                background-color: {T['btn_default_bg']}; color: {T['btn_default_text']};
-
-                border: 1px solid {T['btn_default_border']};
-
-                padding: 6px 12px; border-radius: 5px; font-weight: 600; font-size: 11.5px;
-
-            }}
-
-            QPushButton:hover {{
-
-                background-color: {T['btn_default_hover']}; color: {T['text_main']};
-
-            }}
-
-        """)
-
+        self.btn_protect_now.setToolTip("Analyse vos notes EDN et protège immédiatement les champs que vous avez modifiés.")
+        self.btn_protect_now.setStyleSheet(sec_btn_qss)
         self.btn_protect_now.clicked.connect(lambda: protect_user_edits_now(parent=self))
-
         protect_btn_row.addWidget(self.btn_protect_now)
-
         protect_btn_row.addStretch()
-
         protect_frame_layout.addLayout(protect_btn_row)
-
-
-
         container_layout.addWidget(protect_frame)
 
         # ── Surveillance & Rappel FSRS ──
-        fsrs_header = make_selectable_label(
-            f"<b style='font-size: 13px; color: {T['text_main']};'>Surveillance et rappel d'optimisation FSRS</b>"
-        )
-        container_layout.addWidget(fsrs_header)
-
+        container_layout.addWidget(make_selectable_label(
+            f"<span style='font-size: 14px; font-weight: 700; color: {T['text_main']};'>Surveillance et rappel FSRS</span>"
+        ))
         fsrs_frame = QFrame()
-        fsrs_frame.setStyleSheet(f"""
-            QFrame {{
-                background-color: {T["bg_card"]};
-                border: 1px solid {T["border_card"]};
-                border-radius: 6px;
-            }}
-        """)
+        fsrs_frame.setStyleSheet(card_qss)
         fsrs_layout = QVBoxLayout(fsrs_frame)
         fsrs_layout.setContentsMargins(14, 10, 14, 10)
         fsrs_layout.setSpacing(8)
 
         self.cb_fsrs_checker = QCheckBox("Activer le rappel périodique d'optimisation FSRS au démarrage")
         self.cb_fsrs_checker.setChecked(is_module_enabled("fsrs_checker"))
+        self.cb_fsrs_checker.setToolTip("Vérifie au démarrage d'Anki si vos paramètres FSRS méritent une nouvelle optimisation.")
         fsrs_layout.addWidget(self.cb_fsrs_checker)
 
-        # Interval settings
         cfg = get_config()
         fsrs_timer_row = QHBoxLayout()
+        fsrs_timer_row.setContentsMargins(20, 0, 0, 0)
         fsrs_timer_row.setSpacing(8)
         fsrs_timer_label = QLabel("Fréquence du rappel standard (semaines) :")
         fsrs_timer_label.setStyleSheet(f"color: {T['text_main']}; font-size: 12px;")
-        self.spin_fsrs_weeks = QSpinBox()
+        self.spin_fsrs_weeks = NoWheelSpinBox()
         self.spin_fsrs_weeks.setRange(1, 12)
         self.spin_fsrs_weeks.setValue(int(cfg.get("fsrs_reminder_interval_weeks", 3)))
-        self.spin_fsrs_weeks.setStyleSheet(f"""
-            QSpinBox {{
-                background-color: {T['bg_card_hover']};
-                color: {T['text_main']};
-                border: 1px solid {T['border_card']};
-                border-radius: 4px;
-                padding: 2px 6px;
-            }}
-        """)
+        self.spin_fsrs_weeks.setToolTip("Nombre de semaines entre deux rappels d'optimisation FSRS (3 par défaut).")
         fsrs_timer_row.addWidget(fsrs_timer_label)
         fsrs_timer_row.addWidget(self.spin_fsrs_weeks)
         fsrs_timer_row.addStretch()
         fsrs_layout.addLayout(fsrs_timer_row)
 
-        # Last opt date and optimal checkbox
         last_ts = get_last_fsrs_optimization_timestamp()
         last_str = format_timestamp(last_ts)
         self.lbl_fsrs_last_date = QLabel(f"<b>Dernière optimisation enregistrée :</b> {last_str}")
-        self.lbl_fsrs_last_date.setStyleSheet(f"color: {T['text_main']}; font-size: 12px;")
+        self.lbl_fsrs_last_date.setStyleSheet(f"color: {T['text_main']}; font-size: 12px; padding-left: 20px;")
         fsrs_layout.addWidget(self.lbl_fsrs_last_date)
 
-        self.cb_fsrs_was_optimal = QCheckBox("Dernière optimisation : réglages optimaux détectés (réduit le rappel à 1 semaine)")
+        self.cb_fsrs_was_optimal = QCheckBox("Réduire à 1 semaine si les paramètres étaient déjà optimaux")
         self.cb_fsrs_was_optimal.setChecked(bool(cfg.get("fsrs_last_was_optimal", False)))
         self.cb_fsrs_was_optimal.setToolTip(
             "Si Anki a indiqué que vos paramètres sont déjà optimaux lors de la dernière optimisation,\n"
             "le prochain rappel est automatiquement rapproché à 1 semaine."
         )
-        fsrs_layout.addWidget(self.cb_fsrs_was_optimal)
+        fsrs_opt_row = QHBoxLayout()
+        fsrs_opt_row.setContentsMargins(20, 0, 0, 0)
+        fsrs_opt_row.addWidget(self.cb_fsrs_was_optimal)
+        fsrs_layout.addLayout(fsrs_opt_row)
 
+        def _update_fsrs_state():
+            on = self.cb_fsrs_checker.isChecked()
+            self.spin_fsrs_weeks.setEnabled(on)
+            self.cb_fsrs_was_optimal.setEnabled(on)
 
+        self.cb_fsrs_checker.stateChanged.connect(lambda _s: _update_fsrs_state())
+        _update_fsrs_state()
+        self._update_fsrs_state = _update_fsrs_state
         container_layout.addWidget(fsrs_frame)
 
         # ── Outils de Rédaction & Saisie médicale ──
-        redac_header = make_selectable_label(
-            f"<b style='font-size: 13px; color: {T['text_main']};'>Outils de Rédaction et Saisie médicale</b>"
-        )
-        container_layout.addWidget(redac_header)
-
+        container_layout.addWidget(make_selectable_label(
+            f"<span style='font-size: 14px; font-weight: 700; color: {T['text_main']};'>Outils de Rédaction et Saisie médicale</span>"
+        ))
         redac_frame = QFrame()
-        redac_frame.setStyleSheet(f"""
-            QFrame {{
-                background-color: {T["bg_card"]};
-                border: 1px solid {T["border_card"]};
-                border-radius: 6px;
-            }}
-        """)
+        redac_frame.setStyleSheet(card_qss)
         redac_layout = QVBoxLayout(redac_frame)
         redac_layout.setContentsMargins(14, 10, 14, 10)
         redac_layout.setSpacing(8)
 
-        self.cb_auto_bullet = QCheckBox("Proposer par défaut une première puce dans les champs Verso / Description pour guider le rédacteur")
+        self.cb_auto_bullet = QCheckBox("Insérer une première puce dans les champs Verso / Description vides")
         self.cb_auto_bullet.setChecked(bool(cfg.get("auto_bullet_in_editor", True)))
         self.cb_auto_bullet.setToolTip(
             "Initialise automatiquement une puce (<ul><li>...</li></ul>) dans les champs de réponse vides\n"
@@ -2098,47 +1609,32 @@ class EDNSettingsDialog(QDialog):
         )
         redac_layout.addWidget(self.cb_auto_bullet)
 
-
+        self.cb_editor_symbols_btn = QCheckBox("Afficher le bouton « Symboles » dans la barre d'outils de l'éditeur")
+        self.cb_editor_symbols_btn.setChecked(bool(cfg.get("show_editor_symbols_button", True)))
+        self.cb_editor_symbols_btn.setToolTip(
+            "Ajoute un bouton « Symboles » dans la barre d'outils de l'éditeur Anki pour insérer\n"
+            "les symboles EDN en 1 clic tout en affichant leur raccourci clavier."
+        )
+        redac_layout.addWidget(self.cb_editor_symbols_btn)
         container_layout.addWidget(redac_frame)
 
         # ── Maintenance et Réparation des NID ──
-        nid_header = make_selectable_label(
-            f"<b style='font-size: 13px; color: {T['text_main']};'>Maintenance et Réparation des NID</b>"
-        )
-        container_layout.addWidget(nid_header)
-
+        container_layout.addWidget(make_selectable_label(
+            f"<span style='font-size: 14px; font-weight: 700; color: {T['text_main']};'>Maintenance et Réparation des NID</span>"
+        ))
         nid_frame = QFrame()
-        nid_frame.setStyleSheet(f"""
-            QFrame {{
-                background-color: {T["bg_card"]};
-                border: 1px solid {T["border_card"]};
-                border-radius: 6px;
-            }}
-        """)
+        nid_frame.setStyleSheet(card_qss)
         nid_layout = QVBoxLayout(nid_frame)
         nid_layout.setContentsMargins(14, 10, 14, 10)
         nid_layout.setSpacing(8)
-
-        nid_desc = make_selectable_label(
+        nid_layout.addWidget(make_selectable_label(
             f"<span style='font-size: 11.5px; color: {T['text_muted']};'>"
-            "Harmonise les identifiants de notes (NID) de votre collection locale avec la base officielle AnkiCollab. "
-            "Cette opération est exécutée automatiquement après le téléchargement du deck ou peut être lancée manuellement ici."
+            "Harmonise les identifiants de notes (NID) locaux avec la base officielle AnkiCollab."
             "</span>"
-        )
-        nid_layout.addWidget(nid_desc)
-
+        ))
         nid_btn_row = QHBoxLayout()
         self.btn_repair_nid = QPushButton("Réparer les NID")
-        self.btn_repair_nid.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {T['btn_default_bg']}; color: {T['btn_default_text']};
-                border: 1px solid {T['btn_default_border']};
-                padding: 6px 12px; border-radius: 5px; font-weight: 600; font-size: 11.5px;
-            }}
-            QPushButton:hover {{
-                background-color: {T['btn_default_hover']}; color: {T['text_main']};
-            }}
-        """)
+        self.btn_repair_nid.setStyleSheet(sec_btn_qss)
         self.btn_repair_nid.setToolTip(
             "Met à jour les NID locaux de vos notes EDN conformément au mapping officiel\n"
             "pour assurer la compatibilité des liens entre cartes et la synchronisation."
@@ -2147,134 +1643,11 @@ class EDNSettingsDialog(QDialog):
         nid_btn_row.addWidget(self.btn_repair_nid)
         nid_btn_row.addStretch()
         nid_layout.addLayout(nid_btn_row)
-
         container_layout.addWidget(nid_frame)
 
         container_layout.addStretch()
-
         scroll.setWidget(container)
-
         layout.addWidget(scroll, 1)
-
-
-
-        # ── Shortcuts & Community Links ──
-
-        sep = QFrame()
-
-        sep.setFrameShape(QFrame.Shape.HLine)
-
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-
-        sep.setStyleSheet(f"border: none; border-top: 1px solid {T['sep_color']}; max-height: 1px;")
-
-        layout.addWidget(sep)
-
-
-
-        bottom_row = QHBoxLayout()
-
-        bottom_row.setSpacing(10)
-
-
-
-        shortcuts_btn = QPushButton("Raccourcis clavier")
-
-        shortcuts_btn.setStyleSheet(f"""
-
-            QPushButton {{
-
-                background-color: {T['btn_default_bg']}; color: {T['btn_default_text']}; border: 1px solid {T['btn_default_border']};
-
-                padding: 7px 14px; border-radius: 5px; font-weight: 600; font-size: 12px;
-
-            }}
-
-            QPushButton:hover {{ background-color: {T['btn_default_hover']}; color: {T['text_main']}; }}
-
-        """)
-
-        shortcuts_btn.clicked.connect(self.open_shortcuts_dialog)
-
-        bottom_row.addWidget(shortcuts_btn)
-
-        bottom_row.addStretch()
-
-
-
-        discord_btn = QPushButton("Discord")
-
-        discord_btn.setStyleSheet("""
-
-            QPushButton {{
-
-                background-color: #5865F2; color: white; border: none;
-
-                padding: 7px 12px; border-radius: 5px; font-weight: 600; font-size: 12px;
-
-            }}
-
-            QPushButton:hover {{ background-color: #4752C4; }}
-
-        """)
-
-        discord_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://discord.gg/2A7zHAEBYt")))
-
-        bottom_row.addWidget(discord_btn)
-
-
-
-        website_btn = QPushButton("Site")
-
-        website_btn.setStyleSheet(f"""
-
-            QPushButton {{
-
-                background-color: {T['accent']}; color: white; border: none;
-
-                padding: 7px 12px; border-radius: 5px; font-weight: 600; font-size: 12px;
-
-            }}
-
-            QPushButton:hover {{ background-color: {T['accent_hover']}; }}
-
-        """)
-
-        website_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://c2su.github.io/Anki_EDN/Anki_EDN.html")))
-
-        bottom_row.addWidget(website_btn)
-
-
-
-        github_btn = QPushButton("GitHub")
-
-        github_btn_bg = "#161b22" if T["dark"] else "#24292e"
-
-        github_btn_hover = "#21262d" if T["dark"] else "#1b1f23"
-
-        github_btn_border = f"border: 1px solid {T['border_card']};" if T["dark"] else "border: none;"
-
-        github_btn.setStyleSheet(f"""
-
-            QPushButton {{
-
-                background-color: {github_btn_bg}; color: white; {github_btn_border}
-
-                padding: 7px 12px; border-radius: 5px; font-weight: 600; font-size: 12px;
-
-            }}
-
-            QPushButton:hover {{ background-color: {github_btn_hover}; }}
-
-        """)
-
-        github_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/C2SU")))
-
-        bottom_row.addWidget(github_btn)
-
-
-
-        layout.addLayout(bottom_row)
 
         return widget
 
@@ -2310,13 +1683,13 @@ class EDNSettingsDialog(QDialog):
 
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        scroll.setStyleSheet("background: transparent; border: none;")
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
 
 
 
         container = QWidget()
-
-        container.setStyleSheet("background: transparent;")
+        container.setObjectName("scrollContent")
+        container.setStyleSheet("QWidget#scrollContent { background: transparent; }")
 
         layout = QVBoxLayout(container)
 
@@ -2359,8 +1732,7 @@ class EDNSettingsDialog(QDialog):
         # Toggle 1 : Barre de rang
 
         self.cb_rank = QCheckBox("Colorer la barre latérale selon le rang de la carte")
-
-        self.cb_rank.setChecked(self.prefs.get("showRankBadge", False))
+        self.cb_rank.setChecked(self.prefs.get("showRankBadge", DEFAULT_PREFS["showRankBadge"]))
 
         self.cb_rank.setToolTip(
 
@@ -2381,8 +1753,8 @@ class EDNSettingsDialog(QDialog):
         # Conteneur des réglages de couleurs de rang
 
         self.rank_colors_widget = QWidget()
-
-        self.rank_colors_widget.setStyleSheet("background: transparent; border: none;")
+        self.rank_colors_widget.setObjectName("rankColorsContainer")
+        self.rank_colors_widget.setStyleSheet("QWidget#rankColorsContainer { background: transparent; border: none; }")
 
         rank_layout = QVBoxLayout(self.rank_colors_widget)
 
@@ -2532,7 +1904,7 @@ class EDNSettingsDialog(QDialog):
         )
         tombe_row.addWidget(self.cb_tombe_stars)
 
-        self.spin_max_tombe_stars = QSpinBox()
+        self.spin_max_tombe_stars = NoWheelSpinBox()
         self.spin_max_tombe_stars.setRange(1, 20)
         self.spin_max_tombe_stars.setValue(int(self.prefs.get("maxTombeStars", 3)))
         self.spin_max_tombe_stars.setPrefix("Max : ")
@@ -2546,7 +1918,7 @@ class EDNSettingsDialog(QDialog):
         tombe_row.addStretch()
         self.cb_tombe_stars_mobile = QCheckBox("Activer sur mobile")
         self.cb_tombe_stars_mobile.setMinimumWidth(145)
-        self.cb_tombe_stars_mobile.setChecked(self.prefs.get("showTombeStarsMobile", True))
+        self.cb_tombe_stars_mobile.setChecked(self.prefs.get("showTombeStarsMobile", DEFAULT_PREFS["showTombeStarsMobile"]))
         self.cb_tombe_stars_mobile.setToolTip(
             "Affiche les étoiles « tombé » en haut à gauche des cartes lors de vos révisions sur smartphone (AnkiMobile / AnkiDroid)."
         )
@@ -2687,18 +2059,13 @@ class EDNSettingsDialog(QDialog):
 
 
         self.cb_virtual_new_pc.stateChanged.connect(lambda s: _update_review_new_state())
-
         self.cb_virtual_new_mobile.stateChanged.connect(lambda s: _update_review_new_state())
-
-        self.cb_flags.stateChanged.connect(lambda s: _update_review_new_state())
-
+        self.cb_flags.stateChanged.connect(lambda s: (_update_review_new_state(), self._update_virtual_flags_state()))
         self.combo_flag_review_new.currentIndexChanged.connect(
-
             lambda idx: self._update_flag_row_style(self.combo_flag_review_new, self.frame_flag_review_new)
-
         )
-
         _update_review_new_state()
+        self._update_review_new_state = _update_review_new_state
 
 
 
@@ -2717,16 +2084,11 @@ class EDNSettingsDialog(QDialog):
         again_row.setSpacing(8)
 
         self.cb_again_flag = QCheckBox('Drapeau virtuel pour les cartes "leech"')
-
-        self.cb_again_flag.setChecked(self.prefs.get("flagAgainEnabled", False))
-
+        self.cb_again_flag.setChecked(self.prefs.get("flagAgainEnabled", DEFAULT_PREFS["flagAgainEnabled"]))
         self.cb_again_flag.setToolTip(again_tooltip)
-
         again_row.addWidget(self.cb_again_flag)
 
-
-
-        self.spin_again_count = QSpinBox()
+        self.spin_again_count = NoWheelSpinBox()
 
         self.spin_again_count.setRange(1, 20)
 
@@ -2807,14 +2169,11 @@ class EDNSettingsDialog(QDialog):
 
 
         self.cb_again_flag.stateChanged.connect(lambda s: _update_again_state())
-
         self.combo_flag_review_leech.currentIndexChanged.connect(
-
             lambda idx: self._update_flag_row_style(self.combo_flag_review_leech, self.frame_flag_review_leech)
-
         )
-
         _update_again_state()
+        self._update_again_state = _update_again_state
 
 
 
@@ -2967,11 +2326,8 @@ class EDNSettingsDialog(QDialog):
         # ── Group 2 : Multi-appareils info ──
 
         sentinel_info = make_selectable_label(
-
             f"<span style='font-size: 11.5px; color: {T['notice_text']};'><b>Synchronisation multi-appareils :</b> Les préférences "
-
-            f"sont enregistrées localement et synchronisées automatiquement avec vos appareils mobiles via <code>_edn_prefs.js</code> et note sentinelle.</span>"
-
+            f"sont enregistrées localement et synchronisées avec vos appareils mobiles via <code>collection.media/_edn_prefs.js</code>.</span>"
         )
 
         sentinel_info.setStyleSheet(
@@ -3028,13 +2384,13 @@ class EDNSettingsDialog(QDialog):
 
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        scroll.setStyleSheet("background: transparent; border: none;")
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
 
 
 
         container = QWidget()
-
-        container.setStyleSheet("background: transparent;")
+        container.setObjectName("scrollContent")
+        container.setStyleSheet("QWidget#scrollContent { background: transparent; }")
 
         layout = QVBoxLayout(container)
 
@@ -3234,162 +2590,66 @@ class EDNSettingsDialog(QDialog):
 
 
 
-        gp_layout.addWidget(make_selectable_label(f"<b style='color: {T['text_main']};'>Prévisualisation au Survol (Miniature de Profil)</b>"))
+        gp_layout.addWidget(make_selectable_label(f"<b style='color: {T['text_main']};'>Prévisualisation au survol (Aperçu)</b>"))
 
-
-
-        self.cb_virtual_flag_preview = QCheckBox("Drapeau virtuel pour les cartes sans drapeau dans la miniature")
-
-        self.cb_virtual_flag_preview.setChecked(self.prefs.get("virtualBlueFlagForNewCards", False))
-
-        self.cb_virtual_flag_preview.setToolTip("Définit la couleur de bordure affichée dans l'aperçu miniature au survol pour identifier visuellement les cartes New ou Suspendues sans drapeau réel.")
-
-        gp_layout.addWidget(self.cb_virtual_flag_preview)
-
-
+        note_new_flag = make_selectable_label(
+            f"<span style='font-size: 11.5px; color: {T['text_muted']};'>"
+            "L'activation générale des drapeaux virtuels et la couleur des cartes <b>New</b> se règlent dans la section <b>Réglages Cartes</b>."
+            "</span>"
+        )
+        gp_layout.addWidget(note_new_flag)
 
         self.flag_colors_widget = QWidget()
-
-        self.flag_colors_widget.setStyleSheet("background: transparent; border: none;")
-
+        self.flag_colors_widget.setObjectName("flagColorsContainer")
+        self.flag_colors_widget.setStyleSheet("QWidget#flagColorsContainer { background: transparent; border: none; }")
         flag_colors_layout = QVBoxLayout(self.flag_colors_widget)
-
-        flag_colors_layout.setContentsMargins(16, 0, 4, 0)
-
+        flag_colors_layout.setContentsMargins(0, 0, 0, 0)
         flag_colors_layout.setSpacing(6)
 
-
-
-        # Row 1: Cartes New
-
-        self.frame_flag_new = QFrame()
-
-        row_new_layout = QHBoxLayout(self.frame_flag_new)
-
-        row_new_layout.setContentsMargins(10, 4, 10, 4)
-
-        row_new_layout.setSpacing(8)
-
-
-
-        lbl_new = make_selectable_label(f"<span style='color: {T['text_main']};'>Cartes <b>New</b> :</span>")
-
-        lbl_new.setMinimumWidth(140)
-
-        self.combo_flag_new = NoWheelComboBox()
-
-        for flag_id, label in ANKI_FLAGS:
-
-            info = FLAG_COLORS.get(flag_id, {"hex": "#3182CE"})
-
-            icon = create_color_icon(info["hex"])
-
-            self.combo_flag_new.addItem(icon, f" {label}", flag_id)
-
-        current_new = self.prefs.get("virtual_flag_color_new", "flag4")
-
-        idx_new = self.combo_flag_new.findData(current_new)
-
-        if idx_new >= 0:
-
-            self.combo_flag_new.setCurrentIndex(idx_new)
-
-
-
-        row_new_layout.addWidget(lbl_new)
-
-        row_new_layout.addStretch()
-
-        row_new_layout.addWidget(self.combo_flag_new)
-
-        flag_colors_layout.addWidget(self.frame_flag_new)
-
-
-
-        # Row 2: Cartes Suspendues
-
+        # Cartes Suspendues
         self.frame_flag_sus = QFrame()
-
         row_sus_layout = QHBoxLayout(self.frame_flag_sus)
-
-        row_sus_layout.setContentsMargins(10, 4, 10, 4)
-
+        row_sus_layout.setContentsMargins(8, 4, 8, 4)
         row_sus_layout.setSpacing(8)
 
-
-
-        lbl_sus = make_selectable_label(f"<span style='color: {T['text_main']};'>Cartes <b>Suspendues</b> :</span>")
-
-        lbl_sus.setMinimumWidth(140)
-
+        lbl_sus = make_selectable_label(f"<span style='color: {T['text_main']};'>Cartes <b>Suspendues</b> (aperçu) :</span>")
+        lbl_sus.setMinimumWidth(170)
         self.combo_flag_sus = NoWheelComboBox()
-
         for flag_id, label in ANKI_FLAGS:
-
             info = FLAG_COLORS.get(flag_id, {"hex": "#3182CE"})
-
             icon = create_color_icon(info["hex"])
-
             self.combo_flag_sus.addItem(icon, f" {label}", flag_id)
-
         current_sus = self.prefs.get("virtual_flag_color_suspended", "flag1")
-
         idx_sus = self.combo_flag_sus.findData(current_sus)
-
         if idx_sus >= 0:
-
             self.combo_flag_sus.setCurrentIndex(idx_sus)
 
-
-
         row_sus_layout.addWidget(lbl_sus)
-
         row_sus_layout.addStretch()
-
         row_sus_layout.addWidget(self.combo_flag_sus)
-
         flag_colors_layout.addWidget(self.frame_flag_sus)
-
-
 
         gp_layout.addWidget(self.flag_colors_widget)
 
-
-
-        self.cb_preview_dual_flags = QCheckBox("Afficher à la fois le drapeau virtuel (50% gauche) et le drapeau réel (50% droit)")
-
+        self.cb_preview_dual_flags = QCheckBox("Double drapeau en aperçu : virtuel (50% gauche) + réel (50% droit)")
         self.cb_preview_dual_flags.setChecked(self.prefs.get("previewDualFlags", False))
-
         self.cb_preview_dual_flags.setToolTip(
-
             "Pour les cartes qui ont un drapeau réel ET un statut virtuel (nouvelle ou suspendue),\n"
-
             "divise l'encadrement de l'aperçu en deux couleurs : drapeau virtuel à gauche (50%) et drapeau réel à droite (50%)."
-
         )
-
         gp_layout.addWidget(self.cb_preview_dual_flags)
 
-
-
-        self.cb_virtual_flag_preview.stateChanged.connect(lambda s: self._update_virtual_flags_state())
-
-        self.combo_flag_new.currentIndexChanged.connect(
-
-            lambda idx: self._update_flag_row_style(self.combo_flag_new, self.frame_flag_new)
-
+        self.cb_show_preview_nav_bar = QCheckBox("Afficher la barre de navigation dans l'aperçu imbriqué (← Retour / Niveau)")
+        self.cb_show_preview_nav_bar.setChecked(self.linked_cards_cfg.get("show_preview_nav_bar", True))
+        self.cb_show_preview_nav_bar.setToolTip(
+            "Si coché, affiche en haut de la miniature d'aperçu imbriqué le bouton « ← Retour » et l'indicateur de niveau."
         )
+        gp_layout.addWidget(self.cb_show_preview_nav_bar)
 
         self.combo_flag_sus.currentIndexChanged.connect(
-
             lambda idx: self._update_flag_row_style(self.combo_flag_sus, self.frame_flag_sus)
-
         )
-
-        self._update_flag_row_style(self.combo_flag_new, self.frame_flag_new)
-
         self._update_flag_row_style(self.combo_flag_sus, self.frame_flag_sus)
-
         self._update_virtual_flags_state()
 
 
@@ -3515,445 +2775,14 @@ class EDNSettingsDialog(QDialog):
 
 
     def _update_linked_cards_tab_visibility(self):
-
-        """Affiche ou masque l'onglet 'Lier les cartes' selon son statut actif."""
-
+        """Affiche ou masque la section 'Lier les cartes' dans la barre latérale selon son statut actif."""
         is_active = self._is_linked_cards_active()
-
-        current_index = self.tab_widget.indexOf(self.linked_cards_tab)
-
-
-
-        if is_active and current_index == -1:
-
-            self.tab_widget.addTab(self.linked_cards_tab, "Lier les cartes")
-
-        elif not is_active and current_index != -1:
-
-            self.tab_widget.removeTab(current_index)
-
-
-
-    def _build_filtered_decks_tab(self) -> QWidget:
-
-        T = self.T
-
-        widget = QWidget()
-
-        outer_layout = QVBoxLayout(widget)
-
-        outer_layout.setContentsMargins(14, 14, 14, 14)
-
-        outer_layout.setSpacing(12)
-
-
-
-        scroll = QScrollArea()
-
-        scroll.setWidgetResizable(True)
-
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-        scroll.setStyleSheet("background: transparent; border: none;")
-
-
-
-        container = QWidget()
-
-        container.setStyleSheet("background: transparent;")
-
-        layout = QVBoxLayout(container)
-
-        layout.setContentsMargins(0, 0, 4, 0)
-
-        layout.setSpacing(12)
-
-
-
-        # Groupe 1 : Accès Générateur
-
-        card_gen = QFrame()
-
-        card_gen.setStyleSheet(f"""
-
-            QFrame {{
-
-                background-color: {T["bg_card"]};
-
-                border: 1px solid {T["border_card"]};
-
-                border-radius: 8px;
-
-            }}
-
-        """)
-
-        cgen_layout = QVBoxLayout(card_gen)
-
-        cgen_layout.setContentsMargins(16, 14, 16, 14)
-
-        cgen_layout.setSpacing(10)
-
-
-
-        cgen_layout.addWidget(make_selectable_label(
-
-            f"<b style='color: {T['text_main']}; font-size: 14px;'>Générateur de Paquets Filtrés EDN</b>"
-
-        ))
-
-        cgen_layout.addWidget(make_selectable_label(
-
-            f"<span style='color: {T['text_muted']}; font-size: 12px;'>"
-
-            f"Crée des sous-paquets de révision par discipline et par item médical (Cardio, Pneumo, etc.) "
-
-            f"avec seuil de qualification à 40%. Conçu pour ne pas interférer avec AnkiCollab."
-
-            f"</span>"
-
-        ))
-
-
-
-        open_gen_btn = QPushButton("Ouvrir le configurateur de paquets filtrés...")
-
-        open_gen_btn.setStyleSheet(f"""
-
-            QPushButton {{
-
-                background-color: {T["accent"]};
-
-                color: {T["btn_reset_bg"]};
-
-                border: 1px solid {T["accent"]};
-
-                padding: 10px 18px;
-
-                border-radius: 6px;
-
-                font-weight: 700;
-
-                font-size: 13px;
-
-            }}
-
-            QPushButton:hover {{
-
-                background-color: {T["accent_hover"]};
-
-            }}
-
-        """)
-
-        def _open_dialog():
-
-            try:
-
-                try:
-                    from .filtered_decks_dialog import open_filtered_decks_dialog
-                except (ImportError, ModuleNotFoundError):
-                    from Anki_EDN_Installer.filtered_decks_dialog import open_filtered_decks_dialog
-
-                open_filtered_decks_dialog(self)
-
-                self._refresh_filtered_decks_status()
-
-            except Exception as e:
-
-                showInfo(f"Erreur ouverture dialogue: {e}", parent=self)
-
-
-
-        open_gen_btn.clicked.connect(_open_dialog)
-
-        cgen_layout.addWidget(open_gen_btn)
-
-        layout.addWidget(card_gen)
-
-
-
-        # Groupe 2 : Actions Rapides & Statut
-
-        card_status = QFrame()
-
-        card_status.setStyleSheet(f"""
-
-            QFrame {{
-
-                background-color: {T["bg_card"]};
-
-                border: 1px solid {T["border_card"]};
-
-                border-radius: 8px;
-
-            }}
-
-        """)
-
-        cs_layout = QVBoxLayout(card_status)
-
-        cs_layout.setContentsMargins(16, 14, 16, 14)
-
-        cs_layout.setSpacing(10)
-
-
-
-        cs_layout.addWidget(make_selectable_label(
-
-            f"<b style='color: {T['text_main']}; font-size: 13px;'>État et Actions Rapides</b>"
-
-        ))
-
-
-
-        self.filtered_decks_status_label = QLabel()
-
-        self.filtered_decks_status_label.setStyleSheet(f"color: {T['text_main']}; font-size: 12px;")
-
-        cs_layout.addWidget(self.filtered_decks_status_label)
-
-        self._refresh_filtered_decks_status()
-
-
-
-        act_layout = QHBoxLayout()
-
-        act_layout.setSpacing(10)
-
-
-
-        empty_btn = QPushButton("Vider tous les paquets")
-
-        empty_btn.setStyleSheet(f"""
-
-            QPushButton {{
-
-                background-color: {T["bg_input"]};
-
-                color: {T["text_main"]};
-
-                border: 1px solid {T["border_input"]};
-
-                padding: 8px 14px;
-
-                border-radius: 6px;
-
-                font-weight: 600;
-
-            }}
-
-            QPushButton:hover {{
-
-                background-color: {T["bg_card_hover"]};
-
-            }}
-
-        """)
-
-        def _on_empty():
-
-            try:
-
-                try:
-                    from .filtered_decks import empty_all_edn_filtered_decks
-                except (ImportError, ModuleNotFoundError):
-                    from Anki_EDN_Installer.filtered_decks import empty_all_edn_filtered_decks
-
-                cnt = empty_all_edn_filtered_decks()
-
-                if mw:
-
-                    mw.reset()
-
-                self._refresh_filtered_decks_status()
-
-                tooltip(f"{cnt} paquets vidés.")
-
-            except Exception as e:
-
-                showInfo(f"Erreur vidage: {e}", parent=self)
-
-        empty_btn.clicked.connect(_on_empty)
-
-        act_layout.addWidget(empty_btn)
-
-
-
-        rebuild_btn = QPushButton("Reconstruire les paquets")
-
-        rebuild_btn.setStyleSheet(f"""
-
-            QPushButton {{
-
-                background-color: {T["bg_input"]};
-
-                color: {T["text_main"]};
-
-                border: 1px solid {T["border_input"]};
-
-                padding: 8px 14px;
-
-                border-radius: 6px;
-
-                font-weight: 600;
-
-            }}
-
-            QPushButton:hover {{
-
-                background-color: {T["bg_card_hover"]};
-
-            }}
-
-        """)
-
-        def _on_rebuild():
-
-            try:
-
-                try:
-                    from .filtered_decks import rebuild_all_edn_filtered_decks
-                except (ImportError, ModuleNotFoundError):
-                    from Anki_EDN_Installer.filtered_decks import rebuild_all_edn_filtered_decks
-
-                res = rebuild_all_edn_filtered_decks()
-
-                if mw:
-
-                    mw.reset()
-
-                self._refresh_filtered_decks_status()
-
-                tooltip(f"{res['count']} paquets reconstruits ({res['total_cards']} cartes).")
-
-            except Exception as e:
-
-                showInfo(f"Erreur reconstruction: {e}", parent=self)
-
-        rebuild_btn.clicked.connect(_on_rebuild)
-
-        act_layout.addWidget(rebuild_btn)
-
-
-
-        delete_btn = QPushButton("Supprimer l'arborescence")
-
-        delete_btn.setStyleSheet(f"""
-
-            QPushButton {{
-
-                background-color: {T["bg_input"]};
-
-                color: #f38ba8;
-
-                border: 1px solid #f38ba8;
-
-                padding: 8px 14px;
-
-                border-radius: 6px;
-
-                font-weight: 600;
-
-            }}
-
-            QPushButton:hover {{
-
-                background-color: #f38ba8;
-
-                color: #11111b;
-
-            }}
-
-        """)
-
-        def _on_delete():
-
-            if not askUser("Supprimer toute l'arborescence 'EDN - Paquets Filtrés' ? Toutes les cartes reviendront dans le paquet principal.", parent=self):
-
-                return
-
-            try:
-
-                try:
-                    from .filtered_decks import delete_all_edn_filtered_decks
-                except (ImportError, ModuleNotFoundError):
-                    from Anki_EDN_Installer.filtered_decks import delete_all_edn_filtered_decks
-
-                delete_all_edn_filtered_decks()
-
-                if mw:
-
-                    mw.reset()
-
-                self._refresh_filtered_decks_status()
-
-                tooltip("Arborescence supprimée.")
-
-            except Exception as e:
-
-                showInfo(f"Erreur suppression: {e}", parent=self)
-
-        delete_btn.clicked.connect(_on_delete)
-
-        act_layout.addWidget(delete_btn)
-
-
-
-        cs_layout.addLayout(act_layout)
-
-        layout.addWidget(card_status)
-
-
-
-        layout.addStretch()
-
-        scroll.setWidget(container)
-
-        outer_layout.addWidget(scroll)
-
-        return widget
-
-
-
-    def _refresh_filtered_decks_status(self):
-
-        try:
-
-            try:
-                from .filtered_decks import get_edn_filtered_deck_ids, ROOT_DECK_NAME, get_edn_deck_and_config
-            except (ImportError, ModuleNotFoundError):
-                from Anki_EDN_Installer.filtered_decks import get_edn_filtered_deck_ids, ROOT_DECK_NAME, get_edn_deck_and_config
-
-            dids = get_edn_filtered_deck_ids()
-
-            _, _, edn_conf = get_edn_deck_and_config()
-
-            preset_name = edn_conf.get("name", "Par défaut") if edn_conf else "Par défaut"
-
-            if hasattr(self, "filtered_decks_status_label") and self.filtered_decks_status_label:
-
-                if dids:
-
-                    self.filtered_decks_status_label.setText(
-
-                        f"Arborescence active : {len(dids)} paquets filtrés sous '{ROOT_DECK_NAME}' • Preset hérité : {preset_name}."
-
-                    )
-
-                else:
-
-                    self.filtered_decks_status_label.setText(
-
-                        f"Aucun paquet filtré actif sous '{ROOT_DECK_NAME}' • Preset configuré : {preset_name}."
-
-                    )
-
-        except Exception:
-
-            pass
+        nav_item = getattr(self, "_linked_cards_nav_item", None)
+        if nav_item is not None:
+            nav_item.setHidden(not is_active)
+            if not is_active and getattr(self, "sidebar_list", None) is not None:
+                if self.sidebar_list.currentRow() == 3:
+                    self.sidebar_list.setCurrentRow(0)
 
 
 
@@ -3982,69 +2811,36 @@ class EDNSettingsDialog(QDialog):
 
 
     def _update_rank_row_style(self, rank_letter: str, hex_color: str):
-
         T = self.T
-
         frame = getattr(self, f"frame_rank_{rank_letter.lower()}", None)
-
         btn = getattr(self, f"btn_rank_{rank_letter.lower()}", None)
-
         if frame:
-
             frame.setStyleSheet(f"""
-
                 QFrame {{
-
-                    background-color: {T['bg_input']};
-
-                    border: 1px solid {T['border_input']};
-
-                    border-left: 5px solid {hex_color};
-
-                    border-radius: 6px;
-
+                    background-color: transparent;
+                    border: none;
+                    border-bottom: 1px solid {T['sep_color']};
                 }}
-
             """)
-
         if btn:
-
             btn.setText(f"  {hex_color.upper()}  ")
-
             text_color = "#ffffff" if is_dark_color(hex_color) else "#0f172a"
-
             border_btn = "#64748b" if T["dark"] else "#94a3b8"
-
             hover_border = "#94a3b8" if T["dark"] else "#475569"
-
             btn.setStyleSheet(f"""
-
                 QPushButton {{
-
                     background-color: {hex_color};
-
                     color: {text_color};
-
                     border: 1px solid {border_btn};
-
                     border-radius: 4px;
-
                     padding: 4px 10px;
-
                     font-weight: bold;
-
                     font-family: monospace;
-
                     font-size: 11.5px;
-
                 }}
-
                 QPushButton:hover {{
-
                     border: 1px solid {hover_border};
-
                 }}
-
             """)
 
 
@@ -4058,277 +2854,162 @@ class EDNSettingsDialog(QDialog):
 
 
     def _update_flag_row_style(self, combo: QComboBox, frame: QFrame):
-
         T = self.T
-
         flag_id = combo.currentData()
-
         info = FLAG_COLORS.get(flag_id, {"hex": "#3182CE", "border": "#93C5FD"})
-
         hex_color = info["hex"]
-
-        border_color = (info.get("hex", "#3182CE") + "66") if T["dark"] else info.get("border", hex_color)
-
-        frame.setStyleSheet(f"""
-
-            QFrame {{
-
-                background-color: {T['bg_input']};
-
-                border: 1px solid {border_color};
-
-                border-left: 6px solid {hex_color};
-
-                border-radius: 6px;
-
-            }}
-
-        """)
-
+        border_color = hex_to_rgba(hex_color, 0.55) if T["dark"] else info.get("border", hex_color)
+        frame.setStyleSheet("QFrame { background-color: transparent; border: none; }")
         combo.setStyleSheet(f"""
-
             QComboBox {{
-
-                border: 1.5px solid {hex_color};
-
+                border: 1.5px solid {border_color};
                 border-radius: 5px;
-
                 padding: 4px 10px;
-
                 background: {T['bg_input']};
-
                 color: {T['text_main']};
-
                 font-weight: 600;
-
                 min-height: 24px;
-
                 min-width: 150px;
-
             }}
-
             QComboBox:hover {{
-
                 border: 1.5px solid {hex_color};
-
                 background: {T['bg_card_hover']};
-
             }}
-
+            QComboBox:disabled {{
+                background: {T['bg_subtle']};
+                color: {T['text_muted']};
+                border-color: {T['border']};
+            }}
             QComboBox::drop-down {{
-
                 border: none;
-
                 width: 20px;
-
             }}
-
             QComboBox QAbstractItemView {{
-
                 background-color: {T['bg_card']};
-
                 color: {T['text_main']};
-
                 selection-background-color: {T['accent']};
-
-                selection-color: #ffffff;
-
+                selection-color: {T['accent_text']};
                 border: 1px solid {T['border_card']};
-
             }}
-
         """)
-
-
 
     def _update_virtual_flags_state(self):
-
-        vf_on = self.cb_virtual_flag_preview.isChecked()
-
-        self.flag_colors_widget.setEnabled(vf_on)
-
-        self.cb_preview_dual_flags.setEnabled(vf_on)
+        vf_on = self.cb_flags.isChecked() if hasattr(self, "cb_flags") else True
+        if hasattr(self, "flag_colors_widget"):
+            self.flag_colors_widget.setEnabled(vf_on)
+        if hasattr(self, "cb_preview_dual_flags"):
+            self.cb_preview_dual_flags.setEnabled(vf_on)
 
 
 
     def reset_to_defaults(self):
-
         """Rétablit tous les réglages et couleurs par défaut."""
+        from aqt.utils import askUser, tooltip
 
-        from aqt.utils import askConfirmation, tooltip
-
-        if not askConfirmation("Voulez-vous rétablir toutes les options et couleurs par défaut ?"):
-
+        if not askUser("Voulez-vous rétablir toutes les options et couleurs par défaut ?", parent=self):
             return
 
-
-
         # 1. Rétablir les réglages cartes
-
         self.cb_rank.setChecked(DEFAULT_PREFS["showRankBadge"])
-
         self.rank_color_a = DEFAULT_PREFS["rank_color_a"]
-
         self.rank_color_b = DEFAULT_PREFS["rank_color_b"]
-
         self.rank_color_c = DEFAULT_PREFS["rank_color_c"]
-
         self._update_rank_row_style("A", self.rank_color_a)
-
         self._update_rank_row_style("B", self.rank_color_b)
-
         self._update_rank_row_style("C", self.rank_color_c)
-
         self._update_rank_state()
 
-
-
         self.cb_icons.setChecked(DEFAULT_PREFS["showSpecialtyIcon"])
-
         self.cb_icons_mobile.setChecked(DEFAULT_PREFS["showSpecialtyIconMobile"])
-
         self.cb_tombe_stars.setChecked(DEFAULT_PREFS["showTombeStars"])
-
         self.cb_tombe_stars_mobile.setChecked(DEFAULT_PREFS["showTombeStarsMobile"])
-
         self.spin_max_tombe_stars.setValue(DEFAULT_PREFS["maxTombeStars"])
-
         if hasattr(self, "_update_tombe_stars_state"):
             self._update_tombe_stars_state()
 
         self.cb_flags.setChecked(DEFAULT_PREFS["showFlagBorders"])
-
         self.cb_virtual_new_pc.setChecked(DEFAULT_PREFS["virtualBlueFlagForNewCards"])
-
         self.cb_virtual_new_mobile.setChecked(DEFAULT_PREFS["virtualBlueFlagForNewCardsMobile"])
-
         idx_rev_new = self.combo_flag_review_new.findData(DEFAULT_PREFS["virtual_flag_color_new"])
-
         if idx_rev_new >= 0:
-
             self.combo_flag_review_new.setCurrentIndex(idx_rev_new)
-
         self._update_flag_row_style(self.combo_flag_review_new, self.frame_flag_review_new)
-
         self.cb_dual_flags_review.setChecked(DEFAULT_PREFS.get("reviewDualFlags", False))
-
-
+        if hasattr(self, "_update_review_new_state"):
+            self._update_review_new_state()
 
         self.cb_again_flag.setChecked(DEFAULT_PREFS["flagAgainEnabled"])
-
         self.spin_again_count.setValue(DEFAULT_PREFS["flagAgainCount"])
-
         idx_rev_leech = self.combo_flag_review_leech.findData(DEFAULT_PREFS.get("virtual_flag_color_leech", "flag2"))
-
         if idx_rev_leech >= 0:
-
             self.combo_flag_review_leech.setCurrentIndex(idx_rev_leech)
-
         self._update_flag_row_style(self.combo_flag_review_leech, self.frame_flag_review_leech)
-
-
+        if hasattr(self, "_update_again_state"):
+            self._update_again_state()
 
         self.cb_clean_duplicate_line_breaks.setChecked(DEFAULT_PREFS.get("cleanDuplicateLineBreaks", True))
-
         self.cb_auto_line_break_linked_cards.setChecked(DEFAULT_PREFS.get("autoLineBreakLinkedCards", True))
-
         self.cb_auto_capitalize_fields.setChecked(DEFAULT_PREFS.get("autoCapitalizeFields", True))
-
         self.cb_auto_capitalize_linked_cards.setChecked(DEFAULT_PREFS.get("autoCapitalizeLinkedCards", True))
-
         self.cb_clean_clipboard_formatting.setChecked(DEFAULT_PREFS.get("cleanClipboardFormatting", True))
-
         self.cb_symbol_tooltips.setChecked(DEFAULT_PREFS.get("showSymbolTooltips", True))
 
+        # 2. Rétablir Outils & Maintenance
         if hasattr(self, "cb_enable_unlock_item"):
-
             self.cb_enable_unlock_item.setChecked(DEFAULT_PREFS.get("enableUnlockItemTool", True))
-
-
-
-        # Multi-fenêtres par défaut (Browser=True, AddCards=True, EditCurrent=False)
-
-
-
+        for _qa_attr in (
+            "cb_qa_browse",
+            "cb_qa_unsuspend_a",
+            "cb_qa_unsuspend_all",
+            "cb_qa_scaffold",
+            "cb_qa_ordered_start",
+            "cb_qa_sort_toggle",
+            "cb_qa_ordered_options",
+        ):
+            if hasattr(self, _qa_attr):
+                getattr(self, _qa_attr).setChecked(True)
         if hasattr(self, "cb_mw_browser"):
-
-
-
             self.cb_mw_browser.setChecked(True)
-
-
-
         if hasattr(self, "cb_mw_add_cards"):
-
-
-
             self.cb_mw_add_cards.setChecked(True)
-
-
-
         if hasattr(self, "cb_mw_edit_current"):
-
-
-
             self.cb_mw_edit_current.setChecked(False)
+        if hasattr(self, "cb_protect_user_edits"):
+            self.cb_protect_user_edits.setChecked(False)
+        if hasattr(self, "cb_fsrs_checker"):
+            self.cb_fsrs_checker.setChecked(True)
+        if hasattr(self, "spin_fsrs_weeks"):
+            self.spin_fsrs_weeks.setValue(3)
+        if hasattr(self, "cb_fsrs_was_optimal"):
+            self.cb_fsrs_was_optimal.setChecked(False)
+        if hasattr(self, "_update_fsrs_state"):
+            self._update_fsrs_state()
+        if hasattr(self, "cb_auto_bullet"):
+            self.cb_auto_bullet.setChecked(True)
+        if hasattr(self, "cb_editor_symbols_btn"):
+            self.cb_editor_symbols_btn.setChecked(True)
 
-
-
-
-
-
-
-        # 2. Rétablir Lier les cartes
-
+        # 3. Rétablir Lier les cartes
         self.cb_mirror_on_paste.setChecked(DEFAULT_LINKED_CARDS_CONFIG["mirror_link_on_paste"])
-
         self.cb_desc_intelligent.setChecked(DEFAULT_LINKED_CARDS_CONFIG["description_intelligente"])
-
         self.cb_suggestions.setChecked(DEFAULT_LINKED_CARDS_CONFIG["suggestions_de_liens"])
-
         self.edit_trigger.setText(DEFAULT_LINKED_CARDS_CONFIG["gui_trigger"])
-
         self.cb_gui_mirror.setChecked(DEFAULT_LINKED_CARDS_CONFIG["gui_mirror_cb_state"])
-
         self.cb_gui_recto_only.setChecked(DEFAULT_LINKED_CARDS_CONFIG["gui_recto_only_cb_state"])
-
-
-
-        self.cb_virtual_flag_preview.setChecked(DEFAULT_PREFS["virtualBlueFlagForNewCards"])
-
-        idx_new = self.combo_flag_new.findData(DEFAULT_PREFS["virtual_flag_color_new"])
-
-        if idx_new >= 0:
-
-            self.combo_flag_new.setCurrentIndex(idx_new)
+        self.cb_show_preview_nav_bar.setChecked(DEFAULT_LINKED_CARDS_CONFIG["show_preview_nav_bar"])
 
         idx_sus = self.combo_flag_sus.findData(DEFAULT_PREFS["virtual_flag_color_suspended"])
-
         if idx_sus >= 0:
-
             self.combo_flag_sus.setCurrentIndex(idx_sus)
-
-
-
-        self._update_flag_row_style(self.combo_flag_new, self.frame_flag_new)
-
         self._update_flag_row_style(self.combo_flag_sus, self.frame_flag_sus)
-
         self.cb_preview_dual_flags.setChecked(DEFAULT_PREFS.get("previewDualFlags", False))
-
         self._update_virtual_flags_state()
 
-
-
         default_hiddens = set(DEFAULT_LINKED_CARDS_CONFIG["hidden_preview_sections"])
-
         for box_id, cb in self.preview_section_cbs.items():
-
             cb.setChecked(box_id in default_hiddens)
 
-
-
-        tooltip("Valeurs par défaut rétablies. Cliquez sur Valider et Sauvegarder pour appliquer.")
+        tooltip("Valeurs par défaut rétablies. Cliquez sur Enregistrer pour appliquer.", parent=self)
 
 
 
@@ -4341,95 +3022,59 @@ class EDNSettingsDialog(QDialog):
 
 
         addons_to_install = []
-
         addons_to_enable = []
-
+        addons_to_disable = []
         restart_needed = False
 
-
-
         for row in self.addon_rows:
-
             item = row["item"]
-
             cb = row["checkbox"]
-
             status = row["status"]
-
             matched_id = row["matched_id"]
 
-
-
             if cb.isChecked():
-
                 if status == "not_installed":
-
                     aid = item.get("id")
-
                     if not aid or not str(aid).isdigit():
-
                         for alt in item.get("alt_ids", []):
-
                             if alt and str(alt).isdigit():
-
                                 aid = alt
-
                                 break
-
                     if aid and str(aid).isdigit() and mgr:
-
                         addons_to_install.append((int(aid), item["name"]))
-
                 elif status == "installed_disabled":
-
                     if mgr and hasattr(mgr, "toggleEnabled") and matched_id:
-
                         addons_to_enable.append(matched_id)
-
             else:
-
                 if status == "installed_active" and matched_id:
-
                     mod_id = item.get("module_id")
-
                     if mod_id:
-
                         set_module_enabled(mod_id, False)
-
                         restart_needed = True
-
-
+                    elif mgr and hasattr(mgr, "toggleEnabled"):
+                        addons_to_disable.append(matched_id)
 
             mod_id = item.get("module_id")
-
             if mod_id:
-
                 set_module_enabled(mod_id, cb.isChecked())
 
-
-
         for aid in addons_to_enable:
-
             try:
-
                 mgr.toggleEnabled(aid, enable=True)
-
                 restart_needed = True
-
             except Exception:
-
                 pass
 
-
-
-        installed_count = 0
+        for aid in addons_to_disable:
+            try:
+                mgr.toggleEnabled(aid, enable=False)
+                restart_needed = True
+            except Exception:
+                pass
 
         if addons_to_install and mgr:
-
             try:
-
                 from aqt.addons import download_addons
-
                 ids_to_dl = [aid for aid, _ in addons_to_install]
 
                 def _batch_done(log):
@@ -4438,15 +3083,19 @@ class EDNSettingsDialog(QDialog):
                             import_edn_symbols(force=True)
                         except Exception:
                             pass
+                    try:
+                        from aqt.utils import tooltip
+                        tooltip(
+                            f"Téléchargement de {len(ids_to_dl)} extension(s) terminé. Redémarrez Anki pour les activer.",
+                            period=4500,
+                            parent=mw,
+                        )
+                    except Exception:
+                        pass
 
                 download_addons(mw, mgr, ids_to_dl, _batch_done)
-
-                installed_count = len(ids_to_dl)
-
                 restart_needed = True
-
             except Exception as e:
-
                 print(f"[EDN Settings] Erreur installation batch add-ons: {e}")
 
 
@@ -4533,6 +3182,31 @@ class EDNSettingsDialog(QDialog):
 
             pass
 
+        # Sauvegarde visibilité encadré Actions rapides EDN
+        try:
+            try:
+                from .filtered_decks import load_filtered_decks_settings, save_filtered_decks_settings
+            except Exception:
+                from filtered_decks import load_filtered_decks_settings, save_filtered_decks_settings
+            fd_settings = load_filtered_decks_settings()
+            qa_map = {
+                "quick_actions_show_browse": "cb_qa_browse",
+                "quick_actions_show_unsuspend_a": "cb_qa_unsuspend_a",
+                "quick_actions_show_unsuspend_all": "cb_qa_unsuspend_all",
+                "quick_actions_show_scaffold_learn_now": "cb_qa_scaffold",
+                "quick_actions_show_ordered_start": "cb_qa_ordered_start",
+                "quick_actions_show_sort_toggle": "cb_qa_sort_toggle",
+                "quick_actions_show_ordered_options": "cb_qa_ordered_options",
+            }
+            for cfg_key, attr_name in qa_map.items():
+                if hasattr(self, attr_name):
+                    fd_settings[cfg_key] = bool(getattr(self, attr_name).isChecked())
+            save_filtered_decks_settings(fd_settings)
+            if mw and getattr(mw, "state", None) == "overview" and getattr(mw, "overview", None):
+                mw.overview.refresh()
+        except Exception as e:
+            print(f"[EDN Settings] Erreur sauvegarde actions rapides EDN: {e}")
+
 
 
         # Sauvegarde Multi-fenêtres dans la configuration partagée EDN
@@ -4605,6 +3279,10 @@ class EDNSettingsDialog(QDialog):
 
                 edn_cfg["auto_bullet_in_editor"] = self.cb_auto_bullet.isChecked()
 
+            if hasattr(self, "cb_editor_symbols_btn"):
+
+                edn_cfg["show_editor_symbols_button"] = self.cb_editor_symbols_btn.isChecked()
+
             save_config(edn_cfg)
 
             if hasattr(self, "cb_fsrs_checker"):
@@ -4639,7 +3317,9 @@ class EDNSettingsDialog(QDialog):
 
             "gui_recto_only_cb_state": self.cb_gui_recto_only.isChecked(),
 
-            "hidden_preview_sections": hiddens
+            "hidden_preview_sections": hiddens,
+
+            "show_preview_nav_bar": self.cb_show_preview_nav_bar.isChecked(),
 
         }
 
@@ -4649,27 +3329,19 @@ class EDNSettingsDialog(QDialog):
 
         self.accept()
 
-
-
-        msg = "Préférences Anki EDN enregistrées !"
-
-        if installed_count > 0:
-
-            msg += f"\n\n{installed_count} add-on(s) installé(s) avec succès."
-
-        if addons_to_enable:
-
-            msg += f"\n\n{len(addons_to_enable)} add-on(s) réactivé(s)."
-
-        if restart_needed or getattr(self, "restart_needed", False) or installed_count > 0 or addons_to_enable:
-
-            msg += "\n\nVeuillez redémarrer Anki pour finaliser l'application."
-
-
-
-        from aqt.utils import showInfo
-
-        showInfo(msg, title="Paramètres Anki EDN")
+        needs_restart = restart_needed or getattr(self, "restart_needed", False) or bool(addons_to_enable) or bool(addons_to_disable)
+        if needs_restart:
+            parts = ["Préférences Anki EDN enregistrées."]
+            if addons_to_enable:
+                parts.append(f"{len(addons_to_enable)} extension(s) réactivée(s).")
+            if addons_to_disable:
+                parts.append(f"{len(addons_to_disable)} extension(s) désactivée(s).")
+            parts.append("Veuillez redémarrer Anki pour finaliser les changements d'extensions.")
+            from aqt.utils import showInfo
+            showInfo("\n\n".join(parts), title="Paramètres Anki EDN", parent=mw)
+        else:
+            from aqt.utils import tooltip
+            tooltip("Préférences Anki EDN enregistrées.", period=3000, parent=mw)
 
 
 

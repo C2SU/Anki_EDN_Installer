@@ -9,7 +9,7 @@
 <h2>Démarrage rapide en 30 secondes</h2>
 <ol>
   <li>Après l'installation (code <code>1167004460</code>), redémarrez Anki : l'assistant vous guide étape par étape.</li>
-  <li>Appuyez sur <code>Ctrl + Alt + U</code> (ou cliquez sur <b>Débloquer un item étudié</b> sur l'écran d'accueil) pour libérer votre premier item selon votre palier.</li>
+  <li>Appuyez sur <code>Ctrl + Alt + U</code> depuis le menu principal (ou cliquez sur <b>Débloquer un item étudié</b> sur l'écran d'accueil) pour libérer votre premier item selon votre palier, ou utilisez le bouton <b>Générateur de paquets filtrés</b> (<code>Ctrl + Alt + F</code>) juste à côté.</li>
   <li>Ouvrez <code>Anki EDN &gt; Paramètres EDN...</code> pour personnaliser l'affichage des cartes, les drapeaux virtuels et la protection automatique.</li>
 </ol>
 
@@ -29,7 +29,7 @@
 
 <h3>2. Déblocage progressif d'un item étudié (<code>Ctrl + Alt + U</code>)</h3>
 <ul>
-  <li>Accessible depuis l'écran d'accueil d'Anki, le menu <b>Anki EDN</b>, le générateur de paquets filtrés ou via <code>Ctrl + Alt + U</code>.</li>
+  <li>Accessible depuis l'écran d'accueil d'Anki, le menu <b>Anki EDN</b>, le générateur de paquets filtrés ou via <code>Ctrl + Alt + U</code> (sur le menu principal).</li>
   <li><b>Recherche rapide</b> par numéro ou intitulé d'item (ex. <code>145</code> ou <code>Endocardite</code>).</li>
   <li><b>3 paliers progressifs</b> : <i>Essentiel (Cartes Sommaires + Rang A)</i>, <i>Rang A complet</i>, <i>Item complet (Rang A + Rang B)</i>.</li>
   <li><b>Tri intelligent</b> : ordonne les nouvelles cartes dans un ordre logique (<i>Sommaire → Définitions &amp; Sémiologie → Examens complémentaires → Thérapeutique &amp; Scores</i>).</li>
@@ -37,13 +37,14 @@
   <li><b>Mode « Trier sans débloquer » / « Learn Now sans débloquer »</b> : réordonne (et lance si souhaité) les nouvelles cartes déjà désuspendues d'un item, sans débloquer de nouvelles cartes.</li>
 </ul>
 
-<h3>3. Générateur hiérarchique de paquets filtrés &amp; Deck ECOS (<code>Ctrl + Alt + F</code>)</h3>
+<h3>3. Générateur hiérarchique de paquets filtrés &amp; ECOS (<code>Ctrl + Alt + F</code>)</h3>
 <ul>
-  <li>Navigation dans les <b>367 items EDN</b> par spécialité et par item, plus un onglet dédié aux <b>ECOS (<code>EDN::SDD</code>)</b>.</li>
+  <li>Accessible depuis le bouton <b>Générateur de paquets filtrés</b> sur l'écran d'accueil (à côté de <b>Débloquer un item étudié</b>), le menu <b>Anki EDN</b> ou via <code>Ctrl + Alt + F</code>.</li>
+  <li>Navigation dans les <b>367 items EDN</b> par spécialité et par item, plus une section dédiée aux <b>ECOS (<code>EDN::SDD</code>)</b> épinglée en tête d'arborescence.</li>
   <li><b>Portée configurable</b> : <i>Volet matière de l'item seul (Recommandé)</i> vs <i>Item complet (toutes les cartes de l'item)</i>, avec réglage du <b>seuil minimal de rattachement matière (%)</b>.</li>
-  <li><b>Options rapides</b> : filtre <i>Sélection uniquement</i> avec ordonnancement prioritaire des matières de haut en bas (glisser-déposer ou boutons <i>Monter</i> / <i>Descendre</i>) pour maîtriser l'attribution des cartes multi-taggées, case <i>Rééchelonner selon les réponses (FSRS actif)</i>, bouton <b>Générer le Deck ECOS</b>, bouton <b>Supprimer l'arborescence</b>.</li>
-  <li><b>Actions sur l'écran d'aperçu d'un paquet filtré</b> : boutons rapides <i>Voir dans l'explorateur</i>, <i>Dé-suspendre rangs A</i> et <i>Dé-suspendre tout</i>.</li>
-  <li><b>Révision ordonnée (item par item, facilité décroissante)</b> : quantifie chaque item globalement tout en triant au sein de l'item (<i>Généralités</i> puis sous-items), préserve <code>Ctrl + Z</code> sans saut involontaire, et permet de passer un item (<code>Alt + Droite</code>) ou une matière (<code>Alt + Maj + Droite</code>) via le menu contextuel en révision (avec indication du raccourci actif) ou l'écran d'aperçu en pause.</li>
+  <li><b>Options rapides</b> : filtre <i>Sélection uniquement</i> avec ordonnancement prioritaire des matières de haut en bas (glisser-déposer ou boutons <i>Monter</i> / <i>Descendre</i>) pour maîtriser l'attribution des cartes multi-taggées, case <i>Rééchelonner selon les réponses (FSRS actif)</i> et bouton <b>Supprimer l'arborescence</b>.</li>
+  <li><b>Actions sur l'écran d'aperçu d'un paquet filtré</b> : boutons rapides <i>Voir dans l'explorateur</i>, <i>Dé-suspendre rangs A</i>, <i>Dé-suspendre tout</i> et <i>Tri intelligent + Learn Now</i> (chaque sous-élément est configurable dans <i>Paramètres EDN</i>).</li>
+  <li><b>Révision ordonnée (item par item, facilité décroissante)</b> : quantifie chaque item globalement tout en triant au sein de l'item (<i>Généralités</i> puis sous-items), préserve <code>Ctrl + Z</code> sans saut involontaire, se lance ou se reprend avec <code>Ctrl + Alt + G</code>, et permet de passer un item (<code>Alt + Droite</code>) ou une matière (<code>Alt + Maj + Droite</code>) via le menu contextuel en révision (avec indication du raccourci actif) ou au clavier en révision et en aperçu.</li>
 </ul>
 
 <h3>4. Protection des champs &amp; menus contextuels</h3>
@@ -59,7 +60,7 @@
 
 <h3>5. Paramètres EDN (3 onglets) &amp; Personnalisation des cartes</h3>
 <ul>
-  <li><b>Addons et Outils</b> : gestionnaire des greffons essentiels et recommandés (installation/activation en 1 clic), import conservateur de <code>raccourcis.csv</code> dans <i>Symbols As You Type</i> (préserve vos raccourcis personnels), gestion multi-fenêtres indépendante (<i>Navigateur</i>, <i>Ajouter</i>, <i>Édition en cours</i>), rappel FSRS adaptatif (3 semaines après mise à jour, 1 semaine si déjà optimal, report à 3 jours ou marquer comme optimisé), guide puces automatique dans <i>Verso</i>/<i>Description</i> vides.</li>
+  <li><b>Addons et Outils</b> : gestionnaire des greffons essentiels et recommandés (installation/activation en 1 clic), import conservateur de <code>raccourcis.csv</code> dans <i>Symbols As You Type</i> (préserve vos raccourcis personnels), bouton <b>Symboles</b> en 1 clic dans l'éditeur avec recherche et rappel pédagogique du raccourci clavier, gestion multi-fenêtres indépendante (<i>Navigateur</i>, <i>Ajouter</i>, <i>Édition en cours</i>), rappel FSRS adaptatif (3 semaines après mise à jour, 1 semaine si déjà optimal, report à 3 jours ou marquer comme optimisé), guide puces automatique dans <i>Verso</i>/<i>Description</i> vides.</li>
   <li><b>Réglages Cartes</b> : barre latérale de rang personnalisable en RGB (A/B/C), pictogrammes de spécialité (PC/mobile), étoiles « tombé » (jusqu'à 3 étoiles avec infobulle des annales, PC/mobile), infobulles natives au survol des symboles et abréviations (<code>☐</code>, <code>◊</code>, <code>PDCB</code>...), encadrement par drapeaux, drapeaux virtuels personnalisables (nouvelles cartes, suspendues, Leech après N échecs — défaut 7), double drapeau (50&nbsp;% virtuel / 50&nbsp;% réel en révision et dans les aperçus), formatage visuel automatique (sauts de ligne, majuscules, nettoyage au copier-coller).</li>
   <li><b>Lier les cartes</b> : lien miroir au collage de NID, description contextuelle intelligente, suggestions automatiques et masquage à la carte des sections secondaires en miniature.</li>
   <li><b>Stabilité</b> : garde-fous anti-freeze, protection des dialogues <i>Ajouter</i> bloqués et gestion propre de la touche <code>Échap</code>.</li>
@@ -70,7 +71,7 @@
 <h2>Raccourcis clavier</h2>
 <table>
   <tr><th>Raccourci</th><th>Action</th></tr>
-  <tr><td><code>Ctrl + Alt + U</code></td><td>Débloquer un item étudié (Tri intelligent &amp; Learn Now)</td></tr>
+  <tr><td><code>Ctrl + Alt + U</code></td><td>Débloquer un item étudié (Menu principal uniquement — Tri intelligent &amp; Learn Now)</td></tr>
   <tr><td><code>Ctrl + Alt + F</code></td><td>Ouvrir le générateur hiérarchique de paquets filtrés EDN</td></tr>
   <tr><td><code>Ctrl + Alt + R</code></td><td>Régénérer tous les paquets filtrés EDN</td></tr>
   <tr><td><code>Ctrl + Alt + E</code></td><td>Vider tous les paquets filtrés EDN (restitue les cartes dans <code>Anki EDN</code>)</td></tr>

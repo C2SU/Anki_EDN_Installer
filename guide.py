@@ -6,12 +6,10 @@ incorporating essential workflow practices from the official EDN tutorial.
 """
 from __future__ import annotations
 
-import os
-from aqt import mw, gui_hooks
-from aqt.qt import (
-    QApplication, QDialog, QDialogButtonBox, QTextBrowser,
-    QTimer, QVBoxLayout, QWidget, QPalette
-)
+import webbrowser
+from aqt import mw
+from aqt.qt import QApplication, QPalette
+from aqt.utils import tooltip
 
 GUIDE_VERSION = "2026.10.27"
 
@@ -200,23 +198,14 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
             </div>
         </div>
 
-        <h2>1. Abonnement au paquet AnkiCollab</h2>
+        <h2>1. Assistant d'installation en 3 étapes</h2>
+        <p>
+            L'assistant intégré (<b>Anki EDN &gt; Rétablir les réglages du tuto...</b>) automatise l'ensemble de la mise en route :
+        </p>
         <ol>
-            <li>Créez un compte gratuit sur <a href="https://ankicollab.com">ankicollab.com</a>.</li>
-            <li>Dans Anki, connectez-vous via <b>AnkiCollab &gt; Login</b>.</li>
-            <li>Allez dans <b>AnkiCollab &gt; Manage Subscriptions</b> (ou <i>Settings</i>).</li>
-            <li>Dans le champ <i>Share code</i>, collez le code de partage du paquet officiel puis cliquez sur <b>Submit</b> :</li>
-        </ol>
-        <div class="code-block">mango-may-georgia-eleven-moon-orange</div>
-        <ol start="5">
-            <li>Cliquez sur <b>Global Settings</b> en bas de la fenêtre et cochez les options recommandées :
-                <ul>
-                    <li><b>Update Decks on startup</b> : réception automatique des mises à jour au lancement d'Anki ;</li>
-                    <li><b>Automatically suspend new Cards</b> : les nouvelles cartes ajoutées au paquet sont suspendues pour ne pas polluer vos séances en cours ;</li>
-                    <li><b>Auto-sync on Anki startup and close</b> et <b>Synchronize media files</b>.</li>
-                </ul>
-            </li>
-            <li>Cliquez sur <b>Save</b> pour valider.</li>
+            <li><b>Étape 1 — Extensions :</b> télécharge les 5 greffons indispensables (AnkiCollab, Lier les Cartes, EDN Stat, BetterSearch, Symbols As You Type) et importe les symboles médicaux.</li>
+            <li><b>Étape 2 — Paquet AnkiCollab :</b> créez un compte gratuit sur <a href="https://ankicollab.com/signup">ankicollab.com/signup</a>, puis cliquez sur <b>Se connecter et télécharger le paquet EDN</b> pour approuver la connexion et récupérer le paquet (code : <code>mango-may-georgia-eleven-moon-orange</code>).</li>
+            <li><b>Étape 3 — Réglages :</b> appliquez en un clic les options recommandées (FSRS 88 %, suspension initiale pour débuter item par item, réparation des NID et symboles médicaux).</li>
         </ol>
 
         <h2>2. Activation des cartes liées (Réparation des NID)</h2>
@@ -225,9 +214,8 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
             (sommaires, sous-items, étiologies).
         </p>
         <ol>
-            <li>Dans la barre de menus supérieure, cliquez sur <b>Anki EDN</b>.</li>
-            <li>Sélectionnez <b>Réparer les NID</b>.</li>
-            <li>L'analyseur synchronise les identifiants locaux. Une confirmation s'affiche dès la fin de l'opération.</li>
+            <li>La réparation s'exécute automatiquement à l'étape 3 de l'assistant et après les installations AnkiCollab.</li>
+            <li>En cas de besoin manuel, ouvrez <b>Anki EDN &gt; Rétablir les réglages du tuto...</b> et cochez <b>Réparation des NID</b>.</li>
         </ol>
 
         <h2>3. Paramètres de révision recommandés &amp; FSRS</h2>
@@ -249,13 +237,12 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
             de lancer les cartes Anki correspondantes.
         </div>
         <ol>
-            <li><b>Suspendre le paquet complet au départ</b> :
-                Ouvrez l'explorateur (<kbd>B</kbd>), sélectionnez l'étiquette <code>EDN</code> dans le volet gauche,
-                faites <kbd>Ctrl+A</kbd> puis <kbd>Ctrl+J</kbd> pour suspendre toutes les cartes.
+            <li><b>Méthode rapide (recommandée) — Débloquer un item étudié (<kbd>Ctrl+Alt+U</kbd>)</b> :
+                cliquez sur le bouton <b>Débloquer un item étudié</b> sur l'écran d'accueil, recherchez l'item par numéro ou intitulé,
+                puis choisissez votre palier (<i>Essentiel</i>, <i>Rang A complet</i> ou <i>Item complet</i>) avec tri pédagogique automatique.
             </li>
-            <li><b>Désuspendre par item</b> :
-                Une fois votre cours assimilé, recherchez l'étiquette <code>EDN::item-XXX</code>,
-                sélectionnez les cartes concernées et activez-les via <kbd>Ctrl+J</kbd>.
+            <li><b>Méthode manuelle dans l'explorateur (<kbd>B</kbd>)</b> :
+                filtrez sur <code>tag:EDN::item-XXX</code> en mode Cartes, sélectionnez les cartes souhaitées et appuyez sur <kbd>Ctrl+J</kbd> pour suspendre ou désuspendre.
             </li>
         </ol>
 
@@ -281,7 +268,7 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
             Pour empêcher AnkiCollab d'écraser vos modifications lors des mises à jour :
         </p>
         <ul>
-            <li>Activez l'option dans le menu <b>Anki EDN &gt; Protéger les champs modifiés (AnkiCollab)</b> ou dans les <b>Paramètres EDN</b>.</li>
+            <li>Activez l'option dans <b>Anki EDN &gt; Paramètres EDN...</b> (onglet <b>Addons et Outils</b>).</li>
             <li>Vos champs personnalisés sont alors balisés avec des étiquettes de protection de champs.</li>
             <li>Le champ <i>Erreurs faites</i> est quant à lui strictement personnel et n'est jamais écrasé.</li>
         </ul>
@@ -294,7 +281,7 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
             <li>Groupe Facebook des externes : <a href="https://facebook.com/groups/anki.ecni">facebook.com/groups/anki.ecni</a></li>
         </ul>
         <p style="font-size: 11.5px; color: #7f848e; margin-top: 16px;">
-            Vous pouvez rouvrir ce guide à tout moment depuis le menu <b>Anki EDN &gt; Guide d'installation EDN...</b>
+            Vous pouvez relancer l'assistant d'installation depuis le menu <b>Anki EDN &gt; Rétablir les réglages du tuto...</b>
         </p>
     </body>
     </html>
@@ -302,14 +289,20 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
 
 
 def show_onboarding_guide(parent=None, updated: bool = False) -> None:
-    """Ouvre le tutoriel officiel Anki EDN dans le navigateur web (popup textuelle retiree)."""
+    """Ouvre le tutoriel officiel Anki EDN dans le navigateur web."""
     url = "https://c2su.github.io/Anki_EDN/Anki_EDN.html"
     try:
         from aqt.qt import QDesktopServices, QUrl
-        QDesktopServices.openUrl(QUrl(url))
+        if QDesktopServices.openUrl(QUrl(url)):
+            return
     except Exception:
-        import webbrowser
-        webbrowser.open(url)
+        pass
+    try:
+        if webbrowser.open(url):
+            return
+    except Exception:
+        pass
+    tooltip(f"Impossible d'ouvrir le navigateur. Consultez : {url}", period=5000, parent=parent)
 
 
 def _on_profile_open() -> None:

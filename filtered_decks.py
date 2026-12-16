@@ -74,12 +74,124 @@ CANONICAL_SPECIALTIES = EDN_ACTU_SUBJECTS + ["ECOS"]
 
 
 def normalize_tag_key(tag: str) -> str:
-    """Normalise un tag pour comparaison insensible à la casse et aux accents."""
-    t = tag.lower().strip()
-    t = t.replace("é", "e").replace("è", "e").replace("ê", "e").replace("ë", "e")
-    t = t.replace("à", "a").replace("â", "a").replace("î", "i").replace("ï", "i")
-    t = t.replace("ô", "o").replace("ù", "u").replace("û", "u").replace("ç", "c")
-    return t
+    """Normalise un tag pour comparaison insensible à la casse, aux accents et à la forme Unicode."""
+    s = unicodedata.normalize("NFKD", str(tag or "").strip())
+    s = s.replace("œ", "oe").replace("Œ", "oe").replace("æ", "ae").replace("Æ", "ae")
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return s.lower()
+
+
+def _strip_accents_preserve_case(text: str) -> str:
+    """Retire les diacritiques et ligatures (NFKD) en préservant la casse."""
+    s = unicodedata.normalize("NFKD", str(text or ""))
+    s = s.replace("œ", "oe").replace("Œ", "OE").replace("æ", "ae").replace("Æ", "AE")
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+
+def _build_specialty_tag_clause(specialty: str, raw_variants: Optional[List[str]] = None) -> str:
+    """
+    Construit la clause de recherche Anki pour une spécialité, en couvrant
+    automatiquement la forme accentuée et la forme désaccentuée (ex: Néphrologie / Nephrologie)
+    ainsi que toute variante brute observée dans la collection.
+    """
+    spec_norm = specialty.replace(" ", "-")
+    candidates: List[str] = [spec_norm]
+    spec_ascii = _strip_accents_preserve_case(spec_norm)
+    if spec_ascii and spec_ascii not in candidates:
+        candidates.append(spec_ascii)
+
+    if raw_variants:
+        for rv in raw_variants:
+            cleaned = str(rv or "").strip().replace(" ", "-")
+            if not cleaned:
+                continue
+            if cleaned not in candidates:
+                candidates.append(cleaned)
+            cleaned_ascii = _strip_accents_preserve_case(cleaned)
+            if cleaned_ascii and cleaned_ascii not in candidates:
+                candidates.append(cleaned_ascii)
+
+    # Dédupliquer en conservant l'ordre exact (NFKC/NFC pour éviter les doublons visuels)
+    unique_terms: List[str] = []
+    seen_lower = set()
+    for cand in candidates:
+        nfc = unicodedata.normalize("NFC", cand)
+        # Dans Anki, la casse est ignorée mais les accents sont distincts :
+        # dédupliquer par forme accentuée en minuscules
+        accented_lower = nfc.lower()
+        if accented_lower not in seen_lower:
+            seen_lower.add(accented_lower)
+            unique_terms.append(nfc)
+
+    if len(unique_terms) == 1:
+        return f"tag:{unique_terms[0]}*"
+    return "(" + " or ".join(f"tag:{t}*" for t in unique_terms) + ")"
+
+
+def _format_single_item_tag_clause(
+    raw_tag: str,
+    subtag: Optional[str] = None,
+    exclude_children: bool = False,
+) -> str:
+    """
+    Formate une clause de recherche Anki pour un tag d'item (ou sous-tag).
+    Pour un tag nu se terminant par un chiffre (ex: 'EDN::item-264'), utilise
+    'tag:EDN::item-264' sans '*' final afin de matcher 'EDN::item-264' et 'EDN::item-264::*'
+    sans déborder sur 'EDN::item-2640'.
+    """
+    if subtag:
+        base = f'"tag:{raw_tag}::{subtag}*"'
+        if exclude_children:
+            return f'{base} -"tag:{raw_tag}::{subtag}::*"'
+        return base
+
+    if re.search(r'\d$', raw_tag):
+        base = f'"tag:{raw_tag}"'
+    else:
+        base = f'"tag:{raw_tag}*"'
+    if exclude_children:
+        return f'{base} -"tag:{raw_tag}::*"'
+    return base
+
+
+def _build_item_variants_tag_query(
+    tag_variants: List[str],
+    subtag_pairs: Optional[List[Tuple[str, str]]] = None,
+    exclude_children: bool = False,
+) -> str:
+    """
+    Construit une clause de recherche Anki couvrant toutes les variantes de tags d'un item
+    (ex: avec/sans préfixe EDN::, avec/sans titre descriptif, avec/sans accents).
+    """
+    clauses: List[str] = []
+    seen: set = set()
+
+    if subtag_pairs is not None:
+        for b_tag, sub in subtag_pairs:
+            if not b_tag or not sub:
+                continue
+            clause = _format_single_item_tag_clause(b_tag, subtag=sub, exclude_children=exclude_children)
+            if clause not in seen:
+                seen.add(clause)
+                clauses.append(clause)
+    else:
+        for vt in tag_variants:
+            if not vt:
+                continue
+            clause = _format_single_item_tag_clause(vt, subtag=None, exclude_children=exclude_children)
+            if clause not in seen:
+                seen.add(clause)
+                clauses.append(clause)
+
+    if not clauses:
+        return ""
+    if len(clauses) == 1:
+        return clauses[0]
+    if exclude_children:
+        # Pour les exclusions (ex: Généralités ou parent avec enfants), chaque clause contient
+        # déjà son -"tag:...::*"; grouper chaque clause entre parenthèses avec OR.
+        return "(" + " or ".join(f"({c})" for c in clauses) + ")"
+    return "(" + " or ".join(clauses) + ")"
 
 
 _ACTU_SUBJECT_KEYS = {normalize_tag_key(s): s for s in EDN_ACTU_SUBJECTS}
@@ -427,11 +539,15 @@ def analyze_edn_curriculum(col=None, threshold_pct: float = 40.0) -> Dict[str, A
     )
     rows = db.all(query)
 
-    base_item_notes = defaultdict(set)
-    base_item_spec_notes = defaultdict(lambda: defaultdict(set))
-    base_item_all_subtags = defaultdict(set)
-    base_item_sub_spec_notes = defaultdict(lambda: defaultdict(lambda: defaultdict(set)))
-    base_item_baseonly_spec_notes = defaultdict(lambda: defaultdict(set))
+    # Structures de données regroupées par item canonique (fusionne les variantes de tags perso)
+    group_notes = defaultdict(set)
+    group_spec_notes = defaultdict(lambda: defaultdict(set))
+    group_raw_tag_counts = defaultdict(Counter)
+    group_sub_spec_notes = defaultdict(lambda: defaultdict(lambda: defaultdict(set)))
+    group_sub_raw_pairs = defaultdict(lambda: defaultdict(lambda: defaultdict(set)))
+    group_sub_label_counts = defaultdict(lambda: defaultdict(Counter))
+    group_baseonly_spec_notes = defaultdict(lambda: defaultdict(set))
+    spec_raw_tag_variants = defaultdict(set)
 
     # Structures de données pour ECOS / SDD
     base_sdd_notes = defaultdict(set)
@@ -440,13 +556,36 @@ def analyze_edn_curriculum(col=None, threshold_pct: float = 40.0) -> Dict[str, A
     base_sdd_baseonly_notes = defaultdict(set)
     ecos_all_notes = set()
 
+    def _item_group_key(raw_b_tag: str) -> str:
+        num, _ = clean_item_base_label(raw_b_tag)
+        if num < 9999:
+            return f"num:{num}"
+        return f"norm:{normalize_tag_key(raw_b_tag)}"
+
+    def _pick_canonical_b_tag(counts: Counter) -> str:
+        def _rank(tag_val: str):
+            has_edn = 1 if tag_val.lower().startswith("edn::") else 0
+            # Un tag avec libellé descriptif (ex: EDN::item-264-IRC) est préféré à un tag nu (EDN::item-264)
+            tail = tag_val[5:] if tag_val.lower().startswith("edn::") else tag_val
+            has_desc = 1 if re.match(r"^item(?:[_-]|::)?0*\d+[_-]\S+", tail, re.IGNORECASE) else 0
+            is_nfc = 1 if unicodedata.normalize("NFC", tag_val) == tag_val else 0
+            return (has_edn, has_desc, counts[tag_val], is_nfc, tag_val)
+        return max(counts.keys(), key=_rank)
+
     for nid, tags_str in rows:
         if not tags_str:
             continue
         tags = [t for t in tags_str.strip().split() if t]
 
-        # Spécialités candidates sur la note
-        spec_tags = set(clean_specialty_name(t) for t in tags if is_specialty_tag(t))
+        # Spécialités candidates sur la note (+ mémorisation des variantes brutes)
+        spec_tags = set()
+        for t in tags:
+            if is_specialty_tag(t):
+                sp_name = clean_specialty_name(t)
+                spec_tags.add(sp_name)
+                top_part = t.split("::")[0].strip()
+                if top_part:
+                    spec_raw_tag_variants[sp_name].add(top_part)
 
         # Extraction des items et sous-tags
         note_base_items = set()
@@ -461,7 +600,6 @@ def analyze_edn_curriculum(col=None, threshold_pct: float = 40.0) -> Dict[str, A
                 note_base_items.add(b_tag)
                 if sub:
                     note_item_subtags[b_tag].add(sub)
-                    base_item_all_subtags[b_tag].add(sub)
 
             b_sdd, sdd_sub = parse_sdd_tag(t)
             if b_sdd:
@@ -470,15 +608,29 @@ def analyze_edn_curriculum(col=None, threshold_pct: float = 40.0) -> Dict[str, A
                     note_sdd_subtags[b_sdd].add(sdd_sub)
                     base_sdd_all_subtags[b_sdd].add(sdd_sub)
 
+        # Regrouper les tags d'items de cette note par groupe canonique
+        note_groups_subtags = defaultdict(list)  # gkey -> [(b_tag, sub), ...]
+        note_groups_seen = set()
         for b_tag in note_base_items:
-            base_item_notes[b_tag].add(nid)
+            gkey = _item_group_key(b_tag)
+            note_groups_seen.add(gkey)
+            group_notes[gkey].add(nid)
+            group_raw_tag_counts[gkey][b_tag] += 1
+            for s in note_item_subtags.get(b_tag, set()):
+                note_groups_subtags[gkey].append((b_tag, s))
+
+        for gkey in note_groups_seen:
+            subs_for_note = note_groups_subtags.get(gkey, [])
             for sp in spec_tags:
-                base_item_spec_notes[b_tag][sp].add(nid)
-                if note_item_subtags[b_tag]:
-                    for s in note_item_subtags[b_tag]:
-                        base_item_sub_spec_notes[b_tag][sp][s].add(nid)
+                group_spec_notes[gkey][sp].add(nid)
+                if subs_for_note:
+                    for b_tag, s in subs_for_note:
+                        s_norm = normalize_tag_key(s)
+                        group_sub_spec_notes[gkey][sp][s_norm].add(nid)
+                        group_sub_raw_pairs[gkey][sp][s_norm].add((b_tag, s))
+                        group_sub_label_counts[gkey][s_norm][s] += 1
                 else:
-                    base_item_baseonly_spec_notes[b_tag][sp].add(nid)
+                    group_baseonly_spec_notes[gkey][sp].add(nid)
 
         for b_sdd in note_sdd_items:
             base_sdd_notes[b_sdd].add(nid)
@@ -492,26 +644,32 @@ def analyze_edn_curriculum(col=None, threshold_pct: float = 40.0) -> Dict[str, A
     # Qualification des items par spécialité
     specialties_data = {}
     for sp in CANONICAL_SPECIALTIES:
-        specialties_data[sp] = {"item_count": 0, "total_cards": 0, "items": []}
+        specialties_data[sp] = {"item_count": 0, "total_cards": 0, "items": [], "tag_variants": []}
 
-    for b_tag, sp_dict in base_item_spec_notes.items():
-        total_notes_in_item = len(base_item_notes[b_tag])
-        item_num, base_label = clean_item_base_label(b_tag)
-        all_subs = base_item_all_subtags.get(b_tag, set())
+    for gkey, sp_dict in group_spec_notes.items():
+        total_notes_in_item = len(group_notes[gkey])
+        raw_counts = group_raw_tag_counts[gkey]
+        canonical_b_tag = _pick_canonical_b_tag(raw_counts)
+        tag_variants = [canonical_b_tag] + sorted(
+            [vt for vt in raw_counts.keys() if vt != canonical_b_tag],
+            key=lambda v: (-raw_counts[v], v),
+        )
+        item_num, base_label = clean_item_base_label(canonical_b_tag)
 
         for sp, spec_notes in sp_dict.items():
             count = len(spec_notes)
             pct = (count / total_notes_in_item) * 100.0 if total_notes_in_item > 0 else 0.0
             if pct >= threshold_pct:
                 if sp not in specialties_data:
-                    specialties_data[sp] = {"item_count": 0, "total_cards": 0, "items": []}
+                    specialties_data[sp] = {"item_count": 0, "total_cards": 0, "items": [], "tag_variants": []}
 
                 subtags_list = []
-                if all_subs:
+                sp_sub_norms = set(group_sub_spec_notes[gkey][sp].keys())
+                if sp_sub_norms:
                     # Cartes de l'item sans sous-tag (Généralités)
-                    base_only = base_item_baseonly_spec_notes[b_tag].get(sp, set())
+                    base_only = group_baseonly_spec_notes[gkey].get(sp, set())
                     if base_only:
-                        base_query = f'"tag:{b_tag}*" -"tag:{b_tag}::*"'
+                        base_query = _build_item_variants_tag_query(tag_variants, exclude_children=True)
                         subtags_list.append({
                             "name": "Généralités",
                             "subtag": None,
@@ -520,19 +678,23 @@ def analyze_edn_curriculum(col=None, threshold_pct: float = 40.0) -> Dict[str, A
                             "is_base_only": True
                         })
 
-                    # Cartes pour chaque sous-tag
-                    for s in sorted(all_subs):
-                        s_notes = base_item_sub_spec_notes[b_tag][sp].get(s, set())
+                    # Cartes pour chaque sous-tag normalisé présent dans cette spécialité
+                    for s_norm in sorted(sp_sub_norms):
+                        s_notes = group_sub_spec_notes[gkey][sp].get(s_norm, set())
                         if s_notes:
-                            s_label = clean_subtag_label(s)
-                            has_children = any(other.startswith(s + "::") for other in all_subs if other != s)
-                            if has_children:
-                                sub_query = f'"tag:{b_tag}::{s}*" -"tag:{b_tag}::{s}::*"'
-                            else:
-                                sub_query = f'"tag:{b_tag}::{s}*"'
+                            s_counts = group_sub_label_counts[gkey][s_norm]
+                            canonical_sub = max(s_counts.keys(), key=lambda x: (s_counts[x], x))
+                            s_label = clean_subtag_label(canonical_sub)
+                            has_children = any(other.startswith(s_norm + "::") for other in sp_sub_norms if other != s_norm)
+                            pairs = sorted(group_sub_raw_pairs[gkey][sp][s_norm])
+                            sub_query = _build_item_variants_tag_query(
+                                tag_variants,
+                                subtag_pairs=pairs,
+                                exclude_children=has_children,
+                            )
                             subtags_list.append({
                                 "name": s_label,
-                                "subtag": s,
+                                "subtag": canonical_sub,
                                 "tag_query": sub_query,
                                 "spec_cards": len(s_notes),
                                 "is_base_only": False
@@ -541,7 +703,8 @@ def analyze_edn_curriculum(col=None, threshold_pct: float = 40.0) -> Dict[str, A
                 has_subtags = bool(subtags_list)
 
                 specialties_data[sp]["items"].append({
-                    "tag": b_tag,
+                    "tag": canonical_b_tag,
+                    "tag_variants": tag_variants,
                     "label": base_label,
                     "item_num": item_num,
                     "total_cards": total_notes_in_item,
@@ -628,11 +791,12 @@ def analyze_edn_curriculum(col=None, threshold_pct: float = 40.0) -> Dict[str, A
                 data["items"].sort(key=lambda x: (x["item_num"], x["label"]))
                 data["item_count"] = len(data["items"])
                 data["total_cards"] = sum(it["spec_cards"] for it in data["items"])
+                data["tag_variants"] = sorted(spec_raw_tag_variants.get(sp, set()))
             final_specialties[sp] = data
 
     return {
         "specialties": final_specialties,
-        "total_items": len(base_item_notes) + len(base_sdd_notes),
+        "total_items": len(group_notes) + len(base_sdd_notes),
         "total_notes": len(rows)
     }
 
@@ -644,7 +808,9 @@ def build_filtered_query(
     scope: str = "volet_matiere",
     card_filter: str = "due_only",
     rank_filter: str = "all",
-    tag_query: Optional[str] = None
+    tag_query: Optional[str] = None,
+    tag_variants: Optional[List[str]] = None,
+    specialty_variants: Optional[List[str]] = None,
 ) -> str:
     """
     Construit la syntaxe exacte de la requête de recherche pour un paquet filtré.
@@ -657,13 +823,14 @@ def build_filtered_query(
         parts.append(tag_query)
     elif specialty == "ECOS" and (item_tag == "EDN::SDD*" or item_tag == "ECOS"):
         parts.append('(tag:EDN::SDD* or tag:EDN::sdd* or tag:EDN::SSDD* or tag:EDN::ssdd*)')
+    elif tag_variants and len(tag_variants) > 1:
+        parts.append(_build_item_variants_tag_query(tag_variants))
     else:
-        parts.append(f'"tag:{item_tag}*"')
+        parts.append(_format_single_item_tag_clause(item_tag))
 
     # Volet matière de l'item vs Item complet (ECOS ne filtre pas par spécialité)
     if scope == "volet_matiere" and specialty and specialty != "ECOS":
-        spec_norm = specialty.replace(" ", "-")
-        parts.append(f'tag:{spec_norm}*')
+        parts.append(_build_specialty_tag_clause(specialty, specialty_variants))
 
     # Rangs A/B/C
     if rank_filter == "A":
@@ -859,16 +1026,23 @@ def generate_filtered_hierarchy(
                     continue
             for it in sp_data["items"]:
                 b_tag = it["tag"]
+                it_variants = it.get("tag_variants") or [b_tag]
                 has_sub = it.get("has_subtags", False)
                 sub_list = it.get("subtags", [])
                 if selected_items and sp in selected_items:
                     allowed = set(selected_items[sp])
+                    item_matched = (it["label"] in allowed) or any(vt in allowed for vt in it_variants)
                     if not has_sub:
-                        if b_tag in allowed or it["label"] in allowed:
+                        if item_matched:
                             total_items_to_process += 1
                     else:
                         for s in sub_list:
-                            if b_tag in allowed or it["label"] in allowed or s["name"] in allowed or f"{b_tag}::{s['name']}" in allowed:
+                            sub_matched = (
+                                item_matched
+                                or s["name"] in allowed
+                                or any(f"{vt}::{s['name']}" in allowed for vt in it_variants)
+                            )
+                            if sub_matched:
                                 total_items_to_process += 1
                 else:
                     if not has_sub:
@@ -889,16 +1063,20 @@ def generate_filtered_hierarchy(
                 filtered_items = []
                 for it in items_to_process:
                     b_tag = it["tag"]
+                    it_variants = it.get("tag_variants") or [b_tag]
                     has_sub = it.get("has_subtags", False)
+                    item_matched = (it["label"] in allowed_entries) or any(vt in allowed_entries for vt in it_variants)
                     if not has_sub:
-                        if b_tag in allowed_entries or it["label"] in allowed_entries:
+                        if item_matched:
                             filtered_items.append(it)
                     else:
                         checked_subs = [
                             s for s in it.get("subtags", [])
-                            if b_tag in allowed_entries or it["label"] in allowed_entries or s["name"] in allowed_entries or f"{b_tag}::{s['name']}" in allowed_entries
+                            if item_matched
+                            or s["name"] in allowed_entries
+                            or any(f"{vt}::{s['name']}" in allowed_entries for vt in it_variants)
                         ]
-                        if checked_subs or b_tag in allowed_entries or it["label"] in allowed_entries:
+                        if checked_subs or item_matched:
                             it_copy = dict(it)
                             if checked_subs:
                                 it_copy["subtags"] = checked_subs
@@ -985,7 +1163,9 @@ def generate_filtered_hierarchy(
                         specialty=sp,
                         scope=scope,
                         card_filter=card_filter,
-                        rank_filter=rank_filter
+                        rank_filter=rank_filter,
+                        tag_variants=item_info.get("tag_variants"),
+                        specialty_variants=sp_data.get("tag_variants"),
                     )
 
                     deck = col.decks.get(did)
@@ -1039,7 +1219,8 @@ def generate_filtered_hierarchy(
                             scope=scope,
                             card_filter=card_filter,
                             rank_filter=rank_filter,
-                            tag_query=sub["tag_query"]
+                            tag_query=sub["tag_query"],
+                            specialty_variants=sp_data.get("tag_variants"),
                         )
 
                         deck = col.decks.get(did)
@@ -1631,6 +1812,13 @@ DEFAULT_FILTERED_DECKS_SETTINGS: Dict[str, Any] = {
     "sort_items_by_cards": False,
     "ordered_notify_item_change": True,
     "ordered_ignore_subdecks": True,
+    "quick_actions_show_browse": True,
+    "quick_actions_show_unsuspend_a": True,
+    "quick_actions_show_unsuspend_all": True,
+    "quick_actions_show_scaffold_learn_now": True,
+    "quick_actions_show_ordered_start": True,
+    "quick_actions_show_sort_toggle": True,
+    "quick_actions_show_ordered_options": True,
     "selected_specs": [],
     "selected_items": {},
     "fully_checked_specs": [],

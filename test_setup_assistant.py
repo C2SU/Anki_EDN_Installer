@@ -618,7 +618,7 @@ def test_cpam_and_sst_abbreviations_present():
 
 
 def test_new_medical_abbreviations_and_js_present():
-    """Vérifie la présence des nouvelles abréviations (APA, PBR, SHU, AT/MP, SBAU) et leur injection JS."""
+    """Vérifie la présence des nouvelles abréviations et leur injection JS."""
     from Anki_EDN_Installer import card_styles
 
     expected = {
@@ -626,7 +626,39 @@ def test_new_medical_abbreviations_and_js_present():
         "PBR": "Ponction biopsie rénale",
         "SHU": "Syndrome hémolytique et urémique",
         "AT/MP": "Accident du travail / Maladie professionnelle",
-        "SBAU": "Syndrome du bas appareil urinaire",
+        "SBAU": "Symptômes du bas appareil urinaire",
+        "HIC": "Hyperhydratation intracellulaire",
+        "DEC": "Déshydratation extracellulaire",
+        "VEC": "Volume extracellulaire",
+        "ISRS": "Inhibiteur sélectif de la recapture de la sérotonine",
+        "IRSNA": "Inhibiteur de la recapture de la sérotonine et de la noradrénaline",
+        "CTAP": "Cervico-thoraco-abdomino-pelvien",
+        "PNA": "Pyélonéphrite aiguë",
+        "MdV": "Mode de vie",
+        "MDV": "Mode de vie",
+        "IRM": "Imagerie par résonance magnétique",
+        "HTA": "Hypertension artérielle",
+        "AVC": "Accident vasculaire cérébral",
+        "BPCO": "Bronchopneumopathie chronique obstructive",
+        "FdRCV": "Facteur(s) de risque cardiovasculaire",
+        "SAHOS": "Syndrome d'apnées-hypopnées obstructives du sommeil",
+        "SDRA": "Syndrome de détresse respiratoire aiguë",
+        "TVNIM": "Tumeur de vessie n'infiltrant pas le muscle",
+        "PKRAD": "Polykystose rénale autosomique dominante",
+        "ACSOS": "Agressions cérébrales secondaires d'origine systémique",
+        "MDPH": "Maison départementale des personnes handicapées",
+        "HAS": "Haute Autorité de santé",
+        "TG": "Triglycérides",
+        "EPO": "Érythropoïétine",
+        "AMH": "Hormone anti-müllérienne",
+        "CFA": "Compte des follicules antraux",
+        "LPPR": "Liste des produits et prestations remboursables",
+        "Ca²⁺": "Calcium ionisé (ion calcium)",
+        "K+": "Potassium (ion potassium)",
+        "K⁺": "Potassium (ion potassium)",
+        "Na⁺": "Sodium (ion sodium)",
+        "HCO₃⁻": "Bicarbonate (ion hydrogénocarbonate)",
+        "TSH": "Thyréostimuline (Thyroid Stimulating Hormone)",
     }
     js = card_styles._build_symbol_tooltips_js()
     for abbr, desc in expected.items():

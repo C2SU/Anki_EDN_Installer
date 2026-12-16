@@ -1,6 +1,6 @@
 """
 Module de révision ordonnée d'une matière EDN (item par item, facilité décroissante)
-sans retour au menu principal, avec bandeau de notification intégré non natif,
+sans retour au menu principal, avec infobulle native Anki,
 protection contre l'annulation (Ctrl+Z) et contrôles pour passer un item ou une matière.
 """
 
@@ -8,7 +8,7 @@ import time
 from typing import Optional, List, Dict, Any, Tuple
 
 from aqt import mw, gui_hooks
-from aqt.qt import QFrame, QVBoxLayout, QLabel, QTimer, Qt, QApplication
+from aqt.qt import QTimer
 from aqt.utils import tooltip
 
 from .filtered_decks import (
@@ -25,13 +25,16 @@ ORDERED_SKIP_ITEM_KEY = "ordered_skip_item_reviewer"
 ORDERED_SKIP_ITEM_DEFAULT = "Alt+Right"
 ORDERED_SKIP_SUBJECT_KEY = "ordered_skip_subject_reviewer"
 ORDERED_SKIP_SUBJECT_DEFAULT = "Alt+Shift+Right"
+ORDERED_START_RESUME_KEY = "ordered_session_start_or_resume"
+ORDERED_START_RESUME_DEFAULT = "Ctrl+Alt+G"
 
 
-def _safe_tooltip(msg: str) -> None:
-    """Affiche une infobulle Anki uniquement si l'application Qt est initialisée."""
+def _safe_tooltip(msg: str, parent: Any = None, period: int = 3000) -> None:
+    """Affiche une infobulle native Anki (bas-gauche) uniquement si Qt est initialisé."""
     try:
         if mw and getattr(mw, "app", None):
-            tooltip(msg)
+            target_parent = parent if (parent is not None and hasattr(parent, "mapToGlobal")) else mw
+            tooltip(msg, period=period, parent=target_parent)
     except Exception:
         pass
 
@@ -47,28 +50,17 @@ def _get_skip_shortcuts() -> Tuple[str, str]:
         return ORDERED_SKIP_ITEM_DEFAULT, ORDERED_SKIP_SUBJECT_DEFAULT
 
 
-def _is_dark_mode() -> bool:
-    """Détecte si Anki est en mode sombre."""
+def _get_start_resume_shortcut() -> str:
+    """Retourne le raccourci actif pour commencer ou reprendre la révision guidée."""
     try:
-        from aqt.theme import theme_manager
-        if theme_manager and hasattr(theme_manager, "night_mode"):
-            return bool(theme_manager.night_mode)
+        from .shared_menu import get_shortcut
+        return get_shortcut(ORDERED_START_RESUME_KEY, ORDERED_START_RESUME_DEFAULT) or ORDERED_START_RESUME_DEFAULT
     except Exception:
-        pass
-    try:
-        if mw and hasattr(mw, "pm") and hasattr(mw.pm, "night_mode"):
-            return bool(mw.pm.night_mode())
-    except Exception:
-        pass
-    app = QApplication.instance()
-    if app:
-        pal = app.palette()
-        return pal.color(pal.ColorRole.Window).lightness() < 128
-    return False
+        return ORDERED_START_RESUME_DEFAULT
 
 
 def _format_banner_subtitle(entry: Dict[str, Any], card_count: int, fallback_index: int = 1, fallback_total: int = 1) -> str:
-    """Formate le sous-titre du bandeau de transition en affichant l'item et, si applicable, la sous-partie."""
+    """Formate le sous-titre de suivi (conservé pour compatibilité interne)."""
     item_idx = int(entry.get("item_index", fallback_index))
     item_tot = int(entry.get("item_total_count", fallback_total))
     sub_idx = int(entry.get("sub_index", 1))
@@ -77,95 +69,6 @@ def _format_banner_subtitle(entry: Dict[str, Any], card_count: int, fallback_ind
     if sub_tot > 1:
         return f"{base} • Sous-partie {sub_idx}/{sub_tot}"
     return base
-
-
-class ItemTransitionBanner(QFrame):
-    """
-    Bandeau de notification Qt non natif affiché en surimpression dans la fenêtre Anki
-    lors du passage d'un item à l'autre pendant une révision ordonnée.
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("ednItemTransitionBanner")
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 10, 16, 10)
-        layout.setSpacing(2)
-
-        self.title_label = QLabel("")
-        self.title_label.setObjectName("ednBannerTitle")
-        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.title_label)
-
-        self.subtitle_label = QLabel("")
-        self.subtitle_label.setObjectName("ednBannerSubtitle")
-        self.subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.subtitle_label)
-
-        self._hide_timer = QTimer(self)
-        self._hide_timer.setSingleShot(True)
-        self._hide_timer.timeout.connect(self.hide)
-
-        self._apply_theme()
-        self.hide()
-
-    def _apply_theme(self) -> None:
-        """Applique un style Qt strictement scopé (sans sélecteur QLabel global)."""
-        dark = _is_dark_mode()
-        if dark:
-            bg = "#1f2937"
-            border = "#388bfd"
-            title_color = "#f8fafc"
-            sub_color = "#93c5fd"
-        else:
-            bg = "#ffffff"
-            border = "#0969da"
-            title_color = "#0f172a"
-            sub_color = "#0969da"
-
-        self.setStyleSheet(f"""
-        QFrame#ednItemTransitionBanner {{
-            background-color: {bg};
-            border: 1px solid {border};
-            border-radius: 8px;
-        }}
-        #ednItemTransitionBanner QLabel#ednBannerTitle {{
-            color: {title_color};
-            font-size: 13px;
-            font-weight: 700;
-            background: transparent;
-        }}
-        #ednItemTransitionBanner QLabel#ednBannerSubtitle {{
-            color: {sub_color};
-            font-size: 11.5px;
-            font-weight: 600;
-            background: transparent;
-        }}
-        """)
-
-    def show_message(self, title: str, subtitle: str, duration_ms: int = 3500) -> None:
-        """Affiche le bandeau centré en haut de la fenêtre parente pendant `duration_ms`."""
-        self._apply_theme()
-        self.title_label.setText(title)
-        self.subtitle_label.setText(subtitle)
-        self.adjustSize()
-
-        parent = self.parentWidget()
-        if parent:
-            pw = parent.width()
-            bw = min(max(self.sizeHint().width(), 240), max(240, pw - 40))
-            bh = self.sizeHint().height()
-            self.setFixedWidth(bw)
-            self.resize(bw, bh)
-            x = max(10, (pw - bw) // 2)
-            self.move(x, 14)
-
-        self.raise_()
-        self.show()
-        self._hide_timer.start(duration_ms)
 
 
 class OrderedSubjectSessionManager:
@@ -190,7 +93,6 @@ class OrderedSubjectSessionManager:
         self._undo_in_progress: bool = False
         self._last_undo_monotonic: float = 0.0
         self._skip_in_progress: bool = False
-        self._banner: Optional[ItemTransitionBanner] = None
 
     def stop_session(self) -> None:
         """Réinitialise l'état de la session ordonnée."""
@@ -264,16 +166,10 @@ class OrderedSubjectSessionManager:
             "has_other_subjects": self.has_other_subjects(),
         }
 
-    def _show_banner(self, parent_mw, title: str, subtitle: str) -> None:
-        """Affiche la notification Qt non native si une fenêtre parente est disponible."""
-        if not parent_mw or not hasattr(parent_mw, "width"):
-            return
-        try:
-            if self._banner is None or self._banner.parentWidget() is not parent_mw:
-                self._banner = ItemTransitionBanner(parent_mw)
-            self._banner.show_message(title, subtitle)
-        except Exception as e:
-            log_error(f"Erreur affichage bandeau transition item: {e}")
+    def _show_banner(self, parent_mw, title: str, subtitle: str = "") -> None:
+        """Affiche la notification native Anki (infobulle jaune en bas à gauche) avec matière et item."""
+        if title:
+            _safe_tooltip(title, parent=parent_mw)
 
     def _find_next_available_index(self, col, start_idx: int) -> Tuple[Optional[int], int]:
         """
@@ -392,7 +288,7 @@ class OrderedSubjectSessionManager:
             leaf_decks = get_subject_ordered_leaf_decks(col, subject_name, sort_by_cards=sort_by_cards)
 
         if not leaf_decks:
-            tooltip("Aucune carte à réviser dans cette sélection.")
+            _safe_tooltip("Aucune carte à réviser dans cette sélection.")
             return False
 
         prepare_ordered_subject_decks(col, [d["did"] for d in leaf_decks])
@@ -407,7 +303,7 @@ class OrderedSubjectSessionManager:
             leaf_decks = get_subject_ordered_leaf_decks(col, subject_name, sort_by_cards=sort_by_cards)
 
         if not leaf_decks:
-            tooltip("Aucune carte à réviser dans cette sélection.")
+            _safe_tooltip("Aucune carte à réviser dans cette sélection.")
             return False
 
         self.active = True
@@ -429,10 +325,11 @@ class OrderedSubjectSessionManager:
 
         if self.notify_on_change:
             subj_label = first.get("subject_short", self.subject_short_name)
+            sub_txt = _format_banner_subtitle(first, first["count"], 1, len(self.leaf_decks))
             self._show_banner(
                 parent_mw,
                 f"{subj_label} — {first['short_label']}",
-                _format_banner_subtitle(first, first["count"], 1, len(self.leaf_decks)),
+                sub_txt,
             )
 
         log(
@@ -466,6 +363,39 @@ class OrderedSubjectSessionManager:
             f"{subj_short} terminée",
             f"{total_items} / {total_items} items révisés",
         )
+        return False
+
+    def start_or_resume_session(self, parent_mw=None) -> bool:
+        """
+        Démarre une session de révision guidée (matière/racine courante en Overview,
+        sinon paquet racine EDN) ou reprend la session en pause.
+        """
+        target_mw = parent_mw or mw
+        if not target_mw or not getattr(target_mw, "col", None):
+            return False
+
+        if self.paused:
+            return self.resume_session(target_mw)
+
+        if self.active:
+            _safe_tooltip("Une session de révision guidée est déjà en cours.")
+            return True
+
+        col = target_mw.col
+        if getattr(target_mw, "state", "") == "overview":
+            cur = col.decks.current()
+            if cur and not cur.get("dyn", False):
+                cur_name = str(cur.get("name", ""))
+                is_root = cur_name.strip().lower() == ROOT_DECK_NAME.lower()
+                is_subject = cur_name.startswith(f"{ROOT_DECK_NAME}::")
+                if is_root or is_subject:
+                    return self.start_session(target_mw, cur["id"])
+
+        root_deck = col.decks.by_name(ROOT_DECK_NAME)
+        if root_deck:
+            return self.start_session(target_mw, root_deck["id"])
+
+        _safe_tooltip("Aucun paquet filtré EDN trouvé. Générez vos paquets filtrés (Ctrl+Alt+F).")
         return False
 
     def skip_current_item(self, parent_mw=None) -> bool:
@@ -601,9 +531,15 @@ _ORDERED_SESSION_HOOKS_INIT = False
 _ORDERED_UNDO_WRAPPED = False
 
 
+def start_or_resume_ordered_session(parent_mw=None) -> bool:
+    """Point d'entrée nommé pour démarrer ou reprendre la révision guidée."""
+    target_mw = parent_mw if (parent_mw is not None and not isinstance(parent_mw, bool)) else mw
+    return session_manager.start_or_resume_session(target_mw)
+
+
 def _on_state_shortcuts_will_change(state: str, shortcuts: list) -> None:
-    """Enregistre les raccourcis Reviewer pour passer l'item ou la matière en session ordonnée."""
-    if state != "review" or not isinstance(shortcuts, list):
+    """Enregistre les raccourcis Reviewer et Overview pour passer l'item ou la matière en session ordonnée."""
+    if state not in ("review", "overview") or not isinstance(shortcuts, list):
         return
     item_sc, subj_sc = _get_skip_shortcuts()
     if item_sc:
@@ -649,9 +585,10 @@ def init_ordered_subject_session_hooks() -> None:
             gui_hooks.reviewer_will_show_context_menu.append(_on_reviewer_will_show_context_menu)
 
         try:
-            from aqt.main import MainWindow
-            if not _ORDERED_UNDO_WRAPPED and hasattr(MainWindow, "onUndo"):
-                orig_on_undo = MainWindow.onUndo
+            import aqt.main as _aqt_main
+            _main_cls = getattr(_aqt_main, "AnkiQt", None) or getattr(_aqt_main, "MainWindow", None)
+            if _main_cls is not None and not _ORDERED_UNDO_WRAPPED and hasattr(_main_cls, "onUndo"):
+                orig_on_undo = _main_cls.onUndo
 
                 def wrapped_on_undo(self_mw, *args, **kwargs):
                     session_manager._undo_in_progress = True
@@ -662,10 +599,10 @@ def init_ordered_subject_session_hooks() -> None:
                         session_manager._undo_in_progress = False
                         session_manager._last_undo_monotonic = time.monotonic()
 
-                MainWindow.onUndo = wrapped_on_undo
+                _main_cls.onUndo = wrapped_on_undo
                 _ORDERED_UNDO_WRAPPED = True
         except Exception as e:
-            log_error(f"Erreur wrapper MainWindow.onUndo: {e}")
+            log_error(f"Erreur wrapper AnkiQt.onUndo: {e}")
 
         _ORDERED_SESSION_HOOKS_INIT = True
         log("Hooks de session ordonnée EDN initialisés.")

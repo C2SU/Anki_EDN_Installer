@@ -11,6 +11,9 @@ from .shared_menu import (
     register_action,
     register_action_shortcut_only,
     get_edn_menu,
+    get_config,
+    save_config,
+    open_settings_dialog,
 )
 from .logger import log
 from . import multi_window
@@ -57,7 +60,9 @@ def init_addon():
                     "Débloquer un item étudié...",
                     show_unlock_item_dialog,
                     shortcut="Ctrl+Alt+U",
-                    shortcut_key="unlock_studied_item"
+                    shortcut_key="unlock_studied_item",
+                    shortcut_context=Qt.ShortcutContext.WindowShortcut,
+                    deck_browser_only=True,
                 )
                 set_unlock_item_menu_visibility(is_unlock_item_enabled())
             except Exception as e:
@@ -97,21 +102,44 @@ def init_addon():
                 from aqt.utils import tooltip
                 tooltip(f"{cnt} paquets filtrés vidés.")
 
+            try:
+                _cfg = get_config()
+                if isinstance(_cfg, dict) and not _cfg.get("_migrated_empty_shortcut_azerty"):
+                    _sc = _cfg.get("shortcuts")
+                    if isinstance(_sc, dict) and _sc.get("filtered_decks_empty") == "Ctrl+Alt+E":
+                        _sc["filtered_decks_empty"] = "Ctrl+Shift+E"
+                    _cfg["_migrated_empty_shortcut_azerty"] = True
+                    save_config(_cfg)
+            except Exception as _mig_err:
+                log(f"Erreur migration raccourci Ctrl+Alt+E: {_mig_err}")
+
             register_action(
                 "filtered_decks",
                 "Vider les paquets filtrés",
                 _quick_empty,
-                shortcut="Ctrl+Alt+E",
-                shortcut_key="filtered_decks_empty"
+                shortcut="Ctrl+Shift+E",
+                shortcut_key="filtered_decks_empty",
+                shortcut_context=Qt.ShortcutContext.WindowShortcut,
             )
 
             try:
                 from .ordered_subject_session import (
                     session_manager as _ordered_session_mgr,
+                    start_or_resume_ordered_session,
                     ORDERED_SKIP_ITEM_KEY,
                     ORDERED_SKIP_ITEM_DEFAULT,
                     ORDERED_SKIP_SUBJECT_KEY,
                     ORDERED_SKIP_SUBJECT_DEFAULT,
+                    ORDERED_START_RESUME_KEY,
+                    ORDERED_START_RESUME_DEFAULT,
+                )
+                register_action(
+                    "filtered_decks",
+                    "Révision guidée (commencer / reprendre)",
+                    start_or_resume_ordered_session,
+                    shortcut=ORDERED_START_RESUME_DEFAULT,
+                    shortcut_key=ORDERED_START_RESUME_KEY,
+                    shortcut_context=Qt.ShortcutContext.WindowShortcut,
                 )
                 register_action_shortcut_only(
                     "filtered_decks",
@@ -168,6 +196,12 @@ def init_addon():
                            "Import automatique des abréviations et symboles médicaux EDN"):
             init_symbols_importer_hooks()
             log("Symbols importer module loaded.")
+            try:
+                from .editor_symbols_picker import init_editor_symbols_picker_hooks
+                init_editor_symbols_picker_hooks()
+                log("Editor symbols picker module loaded.")
+            except Exception as e_picker:
+                log(f"Erreur chargement editor_symbols_picker: {e_picker}")
     except Exception as e:
         log(f"Erreur chargement symbols_importer: {e}")
 
@@ -192,6 +226,12 @@ def init_addon():
         log(f"Erreur chargement nid_repair: {e}")
 
     log("Anki EDN Installer loaded successfully.")
+
+    try:
+        if mw and hasattr(mw, "addonManager") and hasattr(mw.addonManager, "setConfigAction"):
+            mw.addonManager.setConfigAction(__name__, open_settings_dialog)
+    except Exception:
+        pass
 
 try:
     init_addon()

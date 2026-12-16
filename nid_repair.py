@@ -201,6 +201,25 @@ def migrate_nids(
                 pass
 
         if trigger_sync and mw:
+            if not silent:
+                try:
+                    pm = getattr(mw, "pm", None)
+                    has_auth = bool(pm and hasattr(pm, "sync_auth") and pm.sync_auth() is not None)
+                except Exception:
+                    has_auth = False
+                if has_auth:
+                    try:
+                        from aqt.utils import showInfo
+                        showInfo(
+                            "Les liens entre cartes (NID) ont été mis à jour.\n\n"
+                            "Anki va maintenant synchroniser avec AnkiWeb.\n"
+                            "Si Anki affiche une fenêtre de choix (« Envoyer vers AnkiWeb » / "
+                            "« Télécharger depuis AnkiWeb »), cliquez sur « Envoyer vers AnkiWeb » "
+                            "pour conserver le paquet et les liens réparés.",
+                            title="Synchronisation AnkiWeb — Anki EDN",
+                        )
+                    except Exception:
+                        pass
             if hasattr(mw, "onSync"):
                 try:
                     mw.onSync()

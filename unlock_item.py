@@ -16,6 +16,7 @@ Permet aux étudiants débutants et en progression de :
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import html
@@ -31,15 +32,19 @@ from aqt.qt import (
     QButtonGroup,
     QCheckBox,
     QColor,
+    QCursor,
     QDialog,
     QEvent,
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QKeySequence,
     QLabel,
     QLineEdit,
     QPushButton,
     QRadioButton,
+    QScrollArea,
+    QShortcut,
     Qt,
     QTreeWidget,
     QTreeWidgetItem,
@@ -47,6 +52,8 @@ from aqt.qt import (
     QWidget,
 )
 from aqt.utils import showWarning, tooltip
+
+from .ui_theme import clamp_dialog_size, get_edn_palette, is_dark_mode as _ui_is_dark_mode
 
 from .filtered_decks import (
     clean_item_base_label,
@@ -100,15 +107,30 @@ DEFAULT_SMART_QUEUE_WEIGHTS: Dict[str, float] = {
 }
 
 # Expressions régulières pour liens Anki_EDN_Lier_les_cartes (clickable_cards / Main)
+_GUID_TOK_PAT = r'g_[A-Za-z0-9_-]{4,64}'
+_REF_PAT = rf'(?:\d+|{_GUID_TOK_PAT})'
 _CLICKABLE_LINK_RE = re.compile(
-    r'clickable_cards[^>]*?(?:nid=["\'](\d+)["\']|cards_ct_click\(\s*[\'"](\d+)[\'"]\s*\))'
-    r'|clickable_cards[^>]*>(?:<[^>]+>)*\s*(\d{2,16})\s*(?:</[^>]+>)*',
+    rf'clickable_cards[^>]*?(?:nid=["\']({_REF_PAT})["\']|cards_ct_click\(\s*[\'"](\d+|{_GUID_TOK_PAT})[\'"]\s*\))'
+    rf'|clickable_cards[^>]*>(?:<[^>]+>)*\s*(\d{{2,16}}|{_GUID_TOK_PAT})\s*(?:</[^>]+>)*',
     re.IGNORECASE,
 )
 _MAIN_LINE_RE = re.compile(
-    r'\bMain\b(?:\s|&nbsp;|<[^>]+>|—|-|:){0,60}?(\d{2,16})',
+    rf'\bMain\b(?:\s|&nbsp;|<[^>]+>|—|-|:){{0,60}}?(\d{{2,16}}|{_GUID_TOK_PAT})',
     re.IGNORECASE,
 )
+
+
+def _decode_guid_token(token: str) -> Optional[str]:
+    """Décode un jeton `g_<base64url>` vers le GUID Anki brut, ou None si invalide."""
+    if not token or not token.startswith("g_"):
+        return None
+    payload = token[2:]
+    padded = payload + ("=" * ((-len(payload)) % 4))
+    try:
+        guid = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+        return guid if guid else None
+    except Exception:
+        return None
 _TAG_HTML_RE = re.compile(r'<[^>]+>')
 _CLOZE_RE = re.compile(r'\{\{c\d+::(.*?)(?:::.*?)?\}\}', re.DOTALL)
 _TOMBE_TAG_RE = re.compile(r'(?:^|::)tombe(?:$|::|_)')
@@ -173,7 +195,25 @@ def _load_smart_queue_weights() -> Tuple[Dict[str, float], Dict[str, float]]:
     return weights, avgs
 
 
-def _extract_clickable_links_and_main(flds_str: str) -> Tuple[Set[int], Set[int]]:
+def _resolve_raw_ref_to_int_nid(raw_id: str, guid_to_nid: Optional[Dict[str, int]] = None) -> Optional[int]:
+    if not raw_id:
+        return None
+    if raw_id.startswith("g_"):
+        if guid_to_nid:
+            guid = _decode_guid_token(raw_id)
+            if guid and guid in guid_to_nid:
+                return int(guid_to_nid[guid])
+        return None
+    try:
+        return int(raw_id)
+    except ValueError:
+        return None
+
+
+def _extract_clickable_links_and_main(
+    flds_str: str,
+    guid_to_nid: Optional[Dict[str, int]] = None,
+) -> Tuple[Set[int], Set[int]]:
     """
     Extrait :
     - outgoing_nids : l'ensemble des NIDs ciblés via clickable_cards sur cette note
@@ -190,11 +230,9 @@ def _extract_clickable_links_and_main(flds_str: str) -> Tuple[Set[int], Set[int]
         if "clickable_cards" in part or "cards_ct_click" in part or "nid=" in part.lower():
             for g1, g2, g3 in _CLICKABLE_LINK_RE.findall(part):
                 raw_id = g1 or g2 or g3
-                if raw_id:
-                    try:
-                        outgoing_nids.add(int(raw_id))
-                    except ValueError:
-                        pass
+                nid_val = _resolve_raw_ref_to_int_nid(raw_id, guid_to_nid=guid_to_nid)
+                if nid_val is not None:
+                    outgoing_nids.add(nid_val)
 
         # Détecter explicitement 'Main — <NID>' dans les liens ou texte structuré
         if "main" in part.lower():
@@ -215,20 +253,15 @@ def _extract_clickable_links_and_main(flds_str: str) -> Tuple[Set[int], Set[int]
                     continue
                 for g1, g2, g3 in _CLICKABLE_LINK_RE.findall(tail):
                     raw_id = g1 or g2 or g3
-                    if raw_id:
-                        try:
-                            nid_val = int(raw_id)
-                            main_nids.add(nid_val)
-                            outgoing_nids.add(nid_val)
-                        except ValueError:
-                            pass
-                for m_id in _MAIN_LINE_RE.findall(tail):
-                    try:
-                        nid_val = int(m_id)
+                    nid_val = _resolve_raw_ref_to_int_nid(raw_id, guid_to_nid=guid_to_nid)
+                    if nid_val is not None:
                         main_nids.add(nid_val)
                         outgoing_nids.add(nid_val)
-                    except ValueError:
-                        pass
+                for m_id in _MAIN_LINE_RE.findall(tail):
+                    nid_val = _resolve_raw_ref_to_int_nid(m_id, guid_to_nid=guid_to_nid)
+                    if nid_val is not None:
+                        main_nids.add(nid_val)
+                        outgoing_nids.add(nid_val)
 
     return outgoing_nids, main_nids
 
@@ -536,15 +569,7 @@ def classify_edn_note(
     is_essential_core = bool(
         is_sommaire
         or has_tombe_tag
-        or (
-            is_rang_a
-            and not has_score_tag
-            and (
-                scaffolding_tier == TIER_DEFINITIONS_SEMIO
-                or (scaffolding_tier == TIER_EXAMENS and not is_list and word_count <= 35)
-                or is_semio_nt
-            )
-        )
+        or is_rang_a
     )
 
     return {
@@ -652,8 +677,14 @@ def _build_main_and_outgoing_index(col) -> Tuple[Set[int], Dict[int, int]]:
         "SELECT id, flds FROM notes "
         "WHERE flds LIKE '%clickable_cards%' OR flds LIKE '%cards_ct_click%' OR flds LIKE '%Main%'"
     )
+    guid_to_nid: Optional[Dict[str, int]] = None
+    if any("g_" in (flds or "") for _, flds in rows):
+        try:
+            guid_to_nid = {g: int(nid) for g, nid in col.db.all("SELECT guid, id FROM notes") if g}
+        except Exception:
+            guid_to_nid = None
     for nid, flds in rows:
-        out_nids, mains = _extract_clickable_links_and_main(flds)
+        out_nids, mains = _extract_clickable_links_and_main(flds, guid_to_nid=guid_to_nid)
         if out_nids:
             outgoing_counts[nid] = len(out_nids)
         if mains:
@@ -790,47 +821,14 @@ def get_all_edn_items(col=None) -> List[EdnItemEntry]:
 
         sommaire_cids = {cid for cid in all_cids if card_meta[cid]["is_sommaire"]}
         tombe_cids = {cid for cid in all_cids if card_meta[cid].get("has_tombe_tag")}
-        always_essential_cids = sommaire_cids | tombe_cids
         rang_a_only_cids = {cid for cid in all_cids if card_meta[cid]["is_rang_a"]}
-        essential_non_sommaire_a = [
-            cid for cid in all_cids
-            if cid not in always_essential_cids
-            and card_meta[cid]["is_essential_core"]
-            and card_meta[cid]["is_rang_a"]
-        ]
 
-        # Trier les candidats Rang A par accessibilité Scaffolding (pour sélection anti-noyade)
-        rang_a_sorted = sorted(
-            [cid for cid in rang_a_only_cids if cid not in always_essential_cids],
-            key=lambda c: (
-                card_meta[c]["scaffolding_tier"],
-                card_meta[c]["tier_suborder"],
-                -card_meta[c]["smart_queue_score"],
-                card_meta[c]["card_ord"],
-                c,
-            ),
-        )
+        # Sélection « Essentiel (Sommaires + Tombé + Rang A) » :
+        # Toutes les cartes Sommaires, toutes les cartes taggées « tombé » et tous les Rangs A.
+        ess_cids: Set[int] = sommaire_cids | tombe_cids | rang_a_only_cids
 
-        # Sélection « Essentiel (Sommaires + Tombé + Rang A) — pour commencer sans se noyer » :
-        # 1. Garder toutes les cartes Sommaires et toutes les cartes taggées « tombé » ;
-        # 2. Ajouter le cœur essentiel de Rang A (définitions, sémiologie, diagnostic clé) ;
-        # 3. Si l'item a beaucoup de cartes de Rang A (>= 8) et que le cœur dépasse 65% ou égale tout le Rang A,
-        #    plafonner la portion non-sommaire/non-tombé à ~55% afin d'offrir un vrai palier progressif avant « Rang A complet » ;
-        # 4. À l'inverse, si le mode Essentiel serait vide alors que des Rang A existent, prendre le top 50% de Rang A.
-        ess_cids: Set[int] = set(always_essential_cids) | set(essential_non_sommaire_a)
-        non_sommaire_a_total = len(rang_a_sorted)
-        if non_sommaire_a_total >= 4:
-            ess_a_non_sommaire = [c for c in rang_a_sorted if c in ess_cids]
-            max_cap = max(2, int(non_sommaire_a_total * 0.6))
-            if len(ess_a_non_sommaire) >= non_sommaire_a_total:
-                kept = ess_a_non_sommaire[:max_cap]
-                ess_cids = set(always_essential_cids) | set(kept)
-            elif len(ess_a_non_sommaire) == 0 and len(ess_cids) == 0:
-                ess_cids = set(rang_a_sorted[:max_cap])
-        elif len(ess_cids) == 0 and rang_a_sorted:
-            ess_cids = set(rang_a_sorted[:max(1, (len(rang_a_sorted) + 1) // 2)])
-        elif len(ess_cids) == 0:
-            # Item sans aucun tag Rang A ni Sommaire : prendre le palier le plus accessible
+        if len(ess_cids) == 0:
+            # Item sans aucun tag Rang A, Tombé ni Sommaire : prendre le palier le plus accessible
             fallback_sorted = sorted(
                 all_cids,
                 key=lambda c: (
@@ -1154,10 +1152,19 @@ def scaffolding_sort_cards(
     }
 
 
-def put_cards_in_learn_now(col, ordered_cids: List[int]) -> int:
+def put_cards_in_learn_now_detailed(
+    col, ordered_cids: List[int], bury_siblings: bool = True
+) -> Tuple[int, int]:
     """
     Place les cartes nouvelles actives (`type == 0, queue == 0`) de `ordered_cids`
-    directement dans la file d'apprentissage immédiat (« Learn Now », `type=1, queue=1`).
+    directement dans la file d'apprentissage immédiat (« Learn Now », `type=1, queue=1`),
+    et retourne `(learn_now_count, buried_siblings_count)`.
+
+    Si `bury_siblings=True`, au plus une carte par note (`nid`) est placée en Learn Now
+    (la première rencontrée dans `ordered_cids`, préservant ainsi le tri Scaffolding),
+    et toutes les autres cartes sœurs actives (`queue >= 0`) de ces notes sont enfouies
+    (`queue = -2`, enfouissement planificateur) pour éviter d'étudier deux cartes d'une
+    même note dans la même journée.
 
     Point critique sur l'ordre :
     Anki trie les cartes en apprentissage (`queue = 1`) par `due` croissant (`due ASC`).
@@ -1168,20 +1175,27 @@ def put_cards_in_learn_now(col, ordered_cids: List[int]) -> int:
     tout en restant tous immédiatement dus (`<= now`).
     """
     if not col or not ordered_cids:
-        return 0
+        return 0, 0
 
     cards_to_learn = []
+    seen_nids = set()
     for cid in ordered_cids:
         try:
             card = col.get_card(cid)
         except Exception:
             continue
         if getattr(card, "type", None) == 0 and getattr(card, "queue", None) == 0:
+            if bury_siblings:
+                nid = getattr(card, "nid", None)
+                if nid is not None:
+                    if nid in seen_nids:
+                        continue
+                    seen_nids.add(nid)
             cards_to_learn.append(card)
 
     n = len(cards_to_learn)
     if n == 0:
-        return 0
+        return 0, 0
 
     now = int(time.time())
     for idx, card in enumerate(cards_to_learn):
@@ -1214,7 +1228,33 @@ def put_cards_in_learn_now(col, ordered_cids: List[int]) -> int:
         for card in cards_to_learn:
             col.update_card(card)
 
-    return n
+    buried_count = 0
+    if bury_siblings and seen_nids:
+        learn_cid_set = {c.id for c in cards_to_learn}
+        nid_placeholders = ",".join(str(int(nid)) for nid in seen_nids)
+        sibling_cids = col.db.list(
+            f"SELECT id FROM cards WHERE nid IN ({nid_placeholders}) AND queue >= 0"
+        )
+        to_bury = [cid for cid in sibling_cids if cid not in learn_cid_set]
+        if to_bury and hasattr(col, "sched") and hasattr(col.sched, "bury_cards"):
+            col.sched.bury_cards(to_bury, manual=False)
+            buried_count = len(to_bury)
+
+    return n, buried_count
+
+
+def put_cards_in_learn_now(
+    col, ordered_cids: List[int], bury_siblings: bool = True
+) -> int:
+    """
+    Place les cartes nouvelles actives (`type == 0, queue == 0`) de `ordered_cids`
+    directement dans la file d'apprentissage immédiat (« Learn Now », `type=1, queue=1`),
+    en enfouissant les cartes sœurs le cas échéant.
+    """
+    learn_now_count, _ = put_cards_in_learn_now_detailed(
+        col, ordered_cids, bury_siblings=bury_siblings
+    )
+    return learn_now_count
 
 
 def unlock_studied_item(
@@ -1222,7 +1262,7 @@ def unlock_studied_item(
     item_entry: EdnItemEntry,
     mode: str = MODE_ESSENTIEL,
     apply_scaffolding: bool = True,
-    learn_now: bool = True,
+    learn_now: bool = False,
     rebuild_filtered: bool = True,
     starting_from: int = 0,
     unsuspend: bool = True,
@@ -1269,6 +1309,7 @@ def unlock_studied_item(
         )
 
     learn_now_count = 0
+    buried_siblings_count = 0
     if learn_now and target_cids:
         ordered_for_learn = list(sort_res["sorted_cids"])
         if not ordered_for_learn:
@@ -1277,7 +1318,9 @@ def unlock_studied_item(
                 f"SELECT id FROM cards WHERE id IN ({placeholders}) "
                 f"AND type = 0 AND queue = 0 ORDER BY due ASC, id ASC"
             )
-        learn_now_count = put_cards_in_learn_now(col, ordered_for_learn)
+        learn_now_count, buried_siblings_count = put_cards_in_learn_now_detailed(
+            col, ordered_for_learn, bury_siblings=True
+        )
 
     rebuilt_filtered = 0
     if rebuild_filtered:
@@ -1291,7 +1334,8 @@ def unlock_studied_item(
     log(
         f"{action_log} ({item_entry.title}, mode={mode}) : "
         f"{len(to_unsuspend)} débloquées, {sort_res['sorted_count']} nouvelles triées (Scaffolding), "
-        f"{learn_now_count} en apprentissage immédiat (Learn Now)."
+        f"{learn_now_count} en apprentissage immédiat (Learn Now), "
+        f"{buried_siblings_count} carte(s) sœur(s) enfouie(s)."
     )
 
     return {
@@ -1306,6 +1350,7 @@ def unlock_studied_item(
         "sorted_new_count": sort_res["sorted_count"],
         "sorted_cids": sort_res["sorted_cids"],
         "learn_now_count": learn_now_count,
+        "buried_siblings_count": buried_siblings_count,
         "tier_breakdown": sort_res["tier_breakdown"],
         "rebuilt_filtered_decks": rebuilt_filtered,
     }
@@ -1316,72 +1361,59 @@ def unlock_studied_item(
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _is_dark_mode() -> bool:
-    try:
-        from aqt.theme import theme_manager
-        if theme_manager and hasattr(theme_manager, "night_mode"):
-            return bool(theme_manager.night_mode)
-    except Exception:
-        pass
-    try:
-        if mw and hasattr(mw, "pm") and hasattr(mw.pm, "night_mode"):
-            return bool(mw.pm.night_mode())
-    except Exception:
-        pass
-    app = QApplication.instance()
-    if app:
-        return app.palette().color(app.palette().ColorRole.Window).lightness() < 128
-    return False
+    return _ui_is_dark_mode()
 
 
 def _get_unlock_theme_colors(is_dark: bool) -> Dict[str, Any]:
+    p = get_edn_palette(is_dark)
     if is_dark:
         return {
             "is_dark": True,
-            "bg_window": "#1e1e20",
-            "bg_card": "#26262b",
-            "bg_subtle": "#2f3137",
-            "bg_hover": "#373a42",
-            "text_primary": "#f3f4f6",
-            "text_secondary": "#9ca3af",
-            "text_muted": "#6b7280",
-            "border": "#3b3e47",
+            "bg_window": p["bg_dialog"],
+            "bg_card": p["bg_card"],
+            "bg_subtle": p["bg_subtle"],
+            "bg_hover": p["bg_hover"],
+            "text_primary": p["text_main"],
+            "text_secondary": p["text_muted"],
+            "text_muted": p["text_muted"],
+            "border": p["border"],
             "border_subtle": "#30323a",
-            "accent": "#388bfd",
-            "accent_hover": "#58a6ff",
+            "accent": p["accent"],
+            "accent_hover": p["accent_hover"],
             "accent_subtle": "#162740",
-            "accent_text": "#ffffff",
+            "accent_text": p["accent_text"],
             "selection_bg": "#1c385c",
             "selection_text": "#79b8ff",
-            "success_bg": "#0f2e22",
-            "success_border": "#34d399",
-            "success_text": "#a7f3d0",
-            "tooltip_bg": "#2b2b2b",
-            "tooltip_text": "#ffffff",
-            "tooltip_border": "#555555",
+            "success_bg": p["success_bg"],
+            "success_border": p["success_border"],
+            "success_text": p["success"],
+            "tooltip_bg": p["tooltip_bg"],
+            "tooltip_text": p["tooltip_text"],
+            "tooltip_border": p["tooltip_border"],
         }
     return {
         "is_dark": False,
-        "bg_window": "#f8fafc",
-        "bg_card": "#ffffff",
-        "bg_subtle": "#f1f5f9",
-        "bg_hover": "#e2e8f0",
-        "text_primary": "#0f172a",
-        "text_secondary": "#475569",
-        "text_muted": "#94a3b8",
-        "border": "#cbd5e1",
+        "bg_window": p["bg_dialog"],
+        "bg_card": p["bg_card"],
+        "bg_subtle": p["bg_subtle"],
+        "bg_hover": p["bg_hover"],
+        "text_primary": p["text_main"],
+        "text_secondary": p["text_muted"],
+        "text_muted": p["text_muted"],
+        "border": p["border"],
         "border_subtle": "#f1f5f9",
-        "accent": "#0969da",
-        "accent_hover": "#0854ad",
+        "accent": p["accent"],
+        "accent_hover": p["accent_hover"],
         "accent_subtle": "#eff6ff",
-        "accent_text": "#ffffff",
+        "accent_text": p["accent_text"],
         "selection_bg": "#eff6ff",
-        "selection_text": "#0969da",
-        "success_bg": "#ecfdf5",
-        "success_border": "#10b981",
-        "success_text": "#065f46",
-        "tooltip_bg": "#2b2b2b",
-        "tooltip_text": "#ffffff",
-        "tooltip_border": "#555555",
+        "selection_text": p["accent"],
+        "success_bg": p["success_bg"],
+        "success_border": p["success_border"],
+        "success_text": p["success"],
+        "tooltip_bg": p["tooltip_bg"],
+        "tooltip_text": p["tooltip_text"],
+        "tooltip_border": p["tooltip_border"],
     }
 
 
@@ -1470,10 +1502,13 @@ def _build_unlock_dialog_qss(c: Dict[str, Any]) -> str:
         border: 1px solid {c['border']};
         border-radius: 6px;
     }}
+    QDialog#unlockItemDialog QFrame#ModeCard:hover {{
+        background-color: {c['bg_subtle']};
+        border-color: {c['accent']};
+    }}
     QDialog#unlockItemDialog QFrame#ModeCardSelected {{
         background-color: {c['accent_subtle']};
-        border: 1px solid {c['accent']};
-        border-left: 4px solid {c['accent']};
+        border: 1.5px solid {c['accent']};
         border-radius: 6px;
     }}
     QDialog#unlockItemDialog QFrame#ScaffoldingBox {{
@@ -1484,7 +1519,6 @@ def _build_unlock_dialog_qss(c: Dict[str, Any]) -> str:
     QDialog#unlockItemDialog QFrame#FeedbackBanner {{
         background-color: {c['success_bg']};
         border: 1px solid {c['success_border']};
-        border-left: 4px solid {c['success_border']};
         border-radius: 6px;
     }}
     QDialog#unlockItemDialog QLabel#FeedbackLabel {{
@@ -1561,8 +1595,8 @@ def _build_unlock_dialog_qss(c: Dict[str, Any]) -> str:
         background-color: {c['tooltip_bg']};
         color: {c['tooltip_text']};
         border: 1px solid {c['tooltip_border']};
-        padding: 4px 8px;
-        border-radius: 4px;
+        padding: 8px 12px;
+        border-radius: 6px;
         font-size: 12px;
     }}
     """
@@ -1632,8 +1666,8 @@ class UnlockItemDialog(QDialog):
         self.col = col if col is not None else (mw.col if mw else None)
         self.setObjectName("unlockItemDialog")
         self.setWindowTitle("Débloquer un item étudié - Anki EDN")
-        self.resize(980, 620)
-        self.setMinimumSize(860, 560)
+        self.setMinimumSize(820, 520)
+        clamp_dialog_size(self, 980, 640)
 
         self.all_items: List[EdnItemEntry] = []
         self.filtered_items: List[EdnItemEntry] = []
@@ -1655,9 +1689,8 @@ class UnlockItemDialog(QDialog):
         main_layout.addWidget(title_lbl)
 
         sub_lbl = QLabel(
-            "Outil réclamé par la communauté pour débloquer et ordonner rapidement un item. "
-            "Nous vous encourageons toutefois à suivre le tutoriel : aller dans « Parcourir » "
-            "et sélectionner vous-même les cartes à apprendre."
+            "Débloquez et ordonnez progressivement les cartes d'un item EDN selon votre palier "
+            "(ou sélectionnez vos cartes manuellement depuis « Parcourir »)."
         )
         sub_lbl.setObjectName("DialogSubtitle")
         sub_lbl.setWordWrap(True)
@@ -1674,10 +1707,11 @@ class UnlockItemDialog(QDialog):
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Rechercher (ex. 145, 182, Endocardite, HTA)...")
+        self.search_input.setPlaceholderText("Rechercher (ex. 145, Endocardite, HTA) — Ctrl+F...")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self.on_search_changed)
         search_row.addWidget(self.search_input, 1)
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self.search_input.setFocus())
 
         self.match_count_label = QLabel("")
         self.match_count_label.setObjectName("MutedLabel")
@@ -1693,13 +1727,23 @@ class UnlockItemDialog(QDialog):
         self.items_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.items_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.items_tree.currentItemChanged.connect(self.on_item_selected)
-        self.items_tree.itemDoubleClicked.connect(lambda *_: self.on_unlock_clicked())
+        self.items_tree.itemDoubleClicked.connect(lambda *_: self.unlock_btn.setFocus())
         left_col.addWidget(self.items_tree, 1)
 
         content_row.addLayout(left_col, 11)
 
-        # --- Colonne droite : fiche item + 3 modes + Scaffolding + bannière ---
-        right_col = QVBoxLayout()
+        # --- Colonne droite : fiche item + 3 modes + Scaffolding + bannière (dans QScrollArea) ---
+        right_scroll = QScrollArea()
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        right_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        right_container = QWidget()
+        right_container.setObjectName("scrollContent")
+        right_container.setStyleSheet("QWidget#scrollContent { background: transparent; }")
+        right_col = QVBoxLayout(right_container)
+        right_col.setContentsMargins(0, 0, 6, 0)
         right_col.setSpacing(10)
 
         self.selected_header_box = QFrame()
@@ -1731,7 +1775,7 @@ class UnlockItemDialog(QDialog):
             (
                 MODE_ESSENTIEL,
                 "Essentiel (Sommaires + Tombé + Rang A)",
-                "Pour commencer sans se noyer : cartes Sommaires, cartes tombées, définitions et sémiologie de Rang A.",
+                "Toutes les cartes Sommaires, les cartes tombées et l'intégralité des cartes de Rang A.",
             ),
             (
                 MODE_RANG_A,
@@ -1776,10 +1820,11 @@ class UnlockItemDialog(QDialog):
         self.learn_now_cb = QCheckBox(
             "Mettre immédiatement en apprentissage (« Learn Now »)"
         )
-        self.learn_now_cb.setChecked(True)
+        self.learn_now_cb.setChecked(False)
         self.learn_now_cb.setToolTip(
             "Place les nouvelles cartes débloquées directement en file d'apprentissage immédiat "
-            "(sans limite journalière), en conservant l'ordre exact du tri intelligent."
+            "(sans limite journalière), en conservant l'ordre exact du tri intelligent. "
+            "Les cartes sœurs d'une même note sont automatiquement enfouies pour ne pas les étudier le même jour."
         )
         self.learn_now_cb.toggled.connect(self._update_action_state)
         scaff_layout.addWidget(self.learn_now_cb)
@@ -1799,16 +1844,13 @@ class UnlockItemDialog(QDialog):
         right_col.addWidget(self.feedback_banner)
 
         right_col.addStretch(1)
-        content_row.addLayout(right_col, 12)
+        right_scroll.setWidget(right_container)
+        content_row.addWidget(right_scroll, 12)
         main_layout.addLayout(content_row, 1)
 
         # Barre inférieure
         footer = QHBoxLayout()
         footer.setSpacing(10)
-
-        self.close_btn = QPushButton("Fermer")
-        self.close_btn.clicked.connect(self.reject)
-        footer.addWidget(self.close_btn)
 
         self.filtered_decks_btn = QPushButton("Générateur de paquets filtrés...")
         self.filtered_decks_btn.setToolTip(
@@ -1819,6 +1861,10 @@ class UnlockItemDialog(QDialog):
         footer.addWidget(self.filtered_decks_btn)
 
         footer.addStretch()
+
+        self.close_btn = QPushButton("Fermer")
+        self.close_btn.clicked.connect(self.reject)
+        footer.addWidget(self.close_btn)
 
         self.scaffold_only_btn = QPushButton("Trier sans débloquer")
         self.scaffold_only_btn.setToolTip(
@@ -1831,6 +1877,7 @@ class UnlockItemDialog(QDialog):
 
         self.unlock_btn = QPushButton("Débloquer et ordonner l'item")
         self.unlock_btn.setObjectName("PrimaryButton")
+        self.unlock_btn.setDefault(True)
         self.unlock_btn.clicked.connect(self.on_unlock_clicked)
         footer.addWidget(self.unlock_btn)
 
@@ -2020,6 +2067,9 @@ class UnlockItemDialog(QDialog):
         apply_scaff = self.scaffolding_cb.isChecked()
         learn_now = self.learn_now_cb.isChecked()
 
+        self.unlock_btn.setEnabled(False)
+        self.scaffold_only_btn.setEnabled(False)
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
         try:
             if mw and hasattr(mw, "checkpoint"):
                 action_lbl = "Déblocage" if unsuspend else "Tri intelligent"
@@ -2048,10 +2098,14 @@ class UnlockItemDialog(QDialog):
             else:
                 raise
             return
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._update_action_state()
 
         unsusp = res.get("unsuspended_count", 0)
         sorted_n = res.get("sorted_new_count", 0)
         learn_now_n = res.get("learn_now_count", 0)
+        buried_n = res.get("buried_siblings_count", 0)
         msg_parts = []
         if unsuspend:
             if unsusp > 0:
@@ -2064,6 +2118,8 @@ class UnlockItemDialog(QDialog):
             msg_parts.append(f"{sorted_n} nouvelle{'s' if sorted_n > 1 else ''} ordonnée{'s' if sorted_n > 1 else ''} en tête (tri intelligent)")
         if learn_now and learn_now_n > 0:
             msg_parts.append(f"{learn_now_n} en apprentissage immédiat (Learn Now)")
+        if learn_now and buried_n > 0:
+            msg_parts.append(f"{buried_n} carte{'s' if buried_n > 1 else ''} sœur{'s' if buried_n > 1 else ''} enfouie{'s' if buried_n > 1 else ''}")
         rebuilt_n = res.get("rebuilt_filtered_decks", 0)
         if rebuilt_n > 0:
             msg_parts.append(f"{rebuilt_n} paquet{'s' if rebuilt_n > 1 else ''} filtré{'s' if rebuilt_n > 1 else ''} actualisé{'s' if rebuilt_n > 1 else ''}")
@@ -2100,6 +2156,8 @@ def show_unlock_item_dialog(parent=None, initial_query: str = "") -> bool:
 # ─────────────────────────────────────────────────────────────────────────────
 
 HOME_BUTTON_ELEMENT_ID = "edn-unlock-item-home-bar"
+HOME_FILTERED_DECKS_BUTTON_ID = "edn-filtered-decks-home-btn"
+HOME_ACTIONS_BAR_ID = "edn-home-actions-bar"
 
 
 def is_unlock_item_enabled() -> bool:
@@ -2107,6 +2165,15 @@ def is_unlock_item_enabled() -> bool:
     try:
         from .card_styles import load_prefs
         return bool(load_prefs().get("enableUnlockItemTool", True))
+    except Exception:
+        return True
+
+
+def is_filtered_decks_home_button_enabled() -> bool:
+    """Indique si le module « Paquets Filtrés » est actif pour afficher son accès rapide sur l'accueil."""
+    try:
+        from .shared_menu import should_initialize_module
+        return bool(should_initialize_module("filtered_decks"))
     except Exception:
         return True
 
@@ -2126,45 +2193,129 @@ def set_unlock_item_menu_visibility(enabled: bool) -> None:
         pass
 
 
-def render_deck_browser_unlock_button(stats_html: str) -> str:
-    """
-    Insère de façon idempotente un bouton sobre « Débloquer un item étudié »
-    dans le bloc stats du DeckBrowser (hors de la balise <table> des paquets).
-    """
-    if HOME_BUTTON_ELEMENT_ID in (stats_html or ""):
-        return stats_html or ""
+def _has_only_suspended_edn_cards() -> bool:
+    """Retourne True si la collection contient un paquet EDN dont toutes les cartes sont encore suspendues."""
+    try:
+        col = getattr(mw, "col", None) if mw else None
+        if not col:
+            return False
+        if len(col.find_cards("tag:EDN* -is:suspended")) > 0:
+            return False
+        return len(col.find_cards("tag:EDN* is:suspended")) > 500
+    except Exception:
+        return False
 
+
+def render_deck_browser_unlock_button(
+    stats_html: str,
+    show_all_suspended_hint: Optional[bool] = None,
+    show_unlock_button: bool = True,
+    show_filtered_decks_button: Optional[bool] = None,
+) -> str:
+    """
+    Insère de façon idempotente la barre d'accès rapide EDN (« Débloquer un item étudié »
+    et « Générateur de paquets filtrés ») dans le bloc stats du DeckBrowser.
+    """
+    existing = stats_html or ""
+    if (
+        HOME_ACTIONS_BAR_ID in existing
+        or HOME_BUTTON_ELEMENT_ID in existing
+        or HOME_FILTERED_DECKS_BUTTON_ID in existing
+    ):
+        return existing
+
+    if show_filtered_decks_button is None:
+        show_filtered_decks_button = is_filtered_decks_home_button_enabled()
+
+    if not show_unlock_button and not show_filtered_decks_button:
+        return existing
+
+    if show_all_suspended_hint is None:
+        show_all_suspended_hint = _has_only_suspended_edn_cards() if show_unlock_button else False
+
+    hint_html = ""
+    if show_unlock_button and show_all_suspended_hint:
+        hint_html = (
+            "<div style='max-width: 560px; margin: 0 auto 8px auto; padding: 7px 12px; "
+            "border-radius: 6px; border: 1px solid var(--border, #94a3b8); "
+            "background: var(--button-bg, rgba(148, 163, 184, 0.12)); "
+            "font-size: 12px; line-height: 1.4; opacity: 0.92;'>"
+            "Toutes les cartes <b>Anki EDN</b> sont suspendues au départ pour vous éviter d'être submergé. "
+            "Cliquez ci-dessous pour débloquer votre premier item étudié."
+            "</div>"
+        )
+
+    btn_style = (
+        "cursor: pointer; padding: 7px 16px; border-radius: 6px; "
+        "border: 1px solid var(--border, #94a3b8); "
+        "background: var(--button-bg, rgba(37, 99, 235, 0.12)); "
+        "color: var(--fg, inherit); font-size: 13px; font-weight: 600; font-family: inherit;"
+    )
+
+    buttons_html: List[str] = []
+    if show_unlock_button:
+        buttons_html.append(
+            f'<button id="{HOME_BUTTON_ELEMENT_ID}" type="button"\n'
+            f'          onclick="pycmd(\'edn_unlock_item\'); return false;"\n'
+            f'          title="Rechercher un item étudié, le débloquer progressivement et appliquer le tri intelligent (Ctrl+Alt+U)"\n'
+            f'          style="{btn_style}">\n'
+            f'    Débloquer un item étudié\n'
+            f'  </button>'
+        )
+
+    if show_filtered_decks_button:
+        buttons_html.append(
+            f'<button id="{HOME_FILTERED_DECKS_BUTTON_ID}" type="button"\n'
+            f'          onclick="pycmd(\'edn_open_filtered_decks\'); return false;"\n'
+            f'          title="Ouvrir le générateur hiérarchique de paquets filtrés EDN et ECOS (Ctrl+Alt+F)"\n'
+            f'          style="{btn_style}">\n'
+            f'    Générateur de paquets filtrés\n'
+            f'  </button>'
+        )
+
+    joined_buttons = "\n  ".join(buttons_html)
     button_block = f"""
-<div id="{HOME_BUTTON_ELEMENT_ID}" style="margin: 14px auto 10px auto; text-align: center;">
-  <button type="button"
-          onclick="pycmd('edn_unlock_item'); return false;"
-          title="Rechercher un item étudié, le débloquer progressivement et appliquer le tri intelligent"
-          style="cursor: pointer; padding: 7px 16px; border-radius: 6px; border: 1px solid var(--border, #94a3b8); background: var(--button-bg, rgba(37, 99, 235, 0.12)); color: var(--fg, inherit); font-size: 13px; font-weight: 600; font-family: inherit;">
-    Débloquer un item étudié
-  </button>
+<div id="{HOME_ACTIONS_BAR_ID}" style="margin: 14px auto 10px auto; text-align: center;">
+  {hint_html}
+  <div style="display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 8px;">
+  {joined_buttons}
+  </div>
 </div>
 """
-    return f"{button_block}{stats_html or ''}"
+    return f"{button_block}{existing}"
 
 
 def on_deck_browser_will_render_content(deck_browser: Any, content: Any) -> None:
-    """Hook DeckBrowser : injecte le bouton « Débloquer un item étudié » sur l'écran d'accueil."""
+    """Hook DeckBrowser : injecte les boutons d'accès rapide EDN sur l'écran d'accueil."""
     try:
-        if not is_unlock_item_enabled():
+        show_unlock = is_unlock_item_enabled()
+        show_filtered = is_filtered_decks_home_button_enabled()
+        if not show_unlock and not show_filtered:
             return
         if hasattr(content, "stats"):
-            content.stats = render_deck_browser_unlock_button(content.stats or "")
+            content.stats = render_deck_browser_unlock_button(
+                content.stats or "",
+                show_unlock_button=show_unlock,
+                show_filtered_decks_button=show_filtered,
+            )
     except Exception as e:
-        log_error(f"Erreur injection bouton Débloquer item sur DeckBrowser : {e}")
+        log_error(f"Erreur injection boutons EDN sur DeckBrowser : {e}")
 
 
 def on_unlock_webview_js_message(handled: Tuple[bool, Any], message: str, context: Any) -> Tuple[bool, Any]:
-    """Intercepte pycmd('edn_unlock_item') depuis l'écran d'accueil d'Anki."""
+    """Intercepte pycmd('edn_unlock_item') et pycmd('edn_open_filtered_decks') depuis l'écran d'accueil."""
     if message == "edn_unlock_item":
         try:
             show_unlock_item_dialog(parent=mw)
         except Exception as e:
             log_error(f"Erreur ouverture dialogue Débloquer un item étudié : {e}")
+        return (True, None)
+    if message == "edn_open_filtered_decks":
+        try:
+            from .filtered_decks_dialog import open_filtered_decks_dialog
+            open_filtered_decks_dialog(parent=mw)
+        except Exception as e:
+            log_error(f"Erreur ouverture dialogue Paquets Filtrés : {e}")
         return (True, None)
     return handled
 

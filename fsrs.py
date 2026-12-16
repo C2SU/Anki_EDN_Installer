@@ -22,74 +22,44 @@ from aqt.utils import tooltip, showInfo
 try:
     from .logger import log
     from .shared_menu import get_config, save_config
+    from .ui_theme import build_tooltip_qss, clamp_dialog_size, get_edn_palette, is_dark_mode as _ui_is_dark_mode
 except (ImportError, ValueError):
     try:
         from Anki_EDN_Installer.logger import log
         from Anki_EDN_Installer.shared_menu import get_config, save_config
+        from Anki_EDN_Installer.ui_theme import build_tooltip_qss, clamp_dialog_size, get_edn_palette, is_dark_mode as _ui_is_dark_mode
     except (ImportError, ValueError):
         from logger import log
         from shared_menu import get_config, save_config
+        from ui_theme import build_tooltip_qss, clamp_dialog_size, get_edn_palette, is_dark_mode as _ui_is_dark_mode
 
 DEFAULT_INTERVAL_WEEKS = 3
 OPTIMAL_DETECTED_INTERVAL_DAYS = 7
 
 
 def is_dark_mode() -> bool:
-    try:
-        from aqt.theme import theme_manager
-        if theme_manager and hasattr(theme_manager, "night_mode"):
-            return bool(theme_manager.night_mode)
-    except Exception:
-        pass
-    try:
-        if mw and hasattr(mw, "theme_manager") and hasattr(mw.theme_manager, "night_mode"):
-            return bool(mw.theme_manager.night_mode)
-    except Exception:
-        pass
-    try:
-        app = QApplication.instance()
-        if app:
-            bg_col = app.palette().color(QPalette.ColorRole.Window)
-            return bg_col.lightness() < 128
-    except Exception:
-        pass
-    return False
+    return _ui_is_dark_mode()
 
 
 def get_theme_palette() -> dict:
-    dark = is_dark_mode()
-    if dark:
-        return {
-            "bg_dialog": "#1e2227",
-            "bg_card": "#21252b",
-            "border": "#3b4048",
-            "text_main": "#abb2bf",
-            "text_muted": "#7f848e",
-            "accent": "#61afef",
-            "btn_default_bg": "#2c313a",
-            "btn_default_hover": "#3b4048",
-            "btn_primary_bg": "#2b5278",
-            "btn_primary_hover": "#346392",
-            "badge_bg": "#282c34",
-            "tooltip_bg": "#0f172a",
-            "tooltip_text": "#f8fafc",
-            "tooltip_border": "#334155",
-        }
+    p = get_edn_palette()
     return {
-        "bg_dialog": "#ffffff",
-        "bg_card": "#f8f9fa",
-        "border": "#dee2e6",
-        "text_main": "#212529",
-        "text_muted": "#6c757d",
-        "accent": "#1971c2",
-        "btn_default_bg": "#f1f3f5",
-        "btn_default_hover": "#e9ecef",
-        "btn_primary_bg": "#1971c2",
-        "btn_primary_hover": "#1864ab",
-        "badge_bg": "#e9ecef",
-        "tooltip_bg": "#feffc4",
-        "tooltip_text": "#000000",
-        "tooltip_border": "#cbd5e1",
+        "bg_dialog": p["bg_dialog"],
+        "bg_card": p["bg_card"],
+        "border": p["border"],
+        "text_main": p["text_main"],
+        "text_muted": p["text_muted"],
+        "accent": p["accent"],
+        "accent_link": p["accent_link"],
+        "btn_default_bg": p["btn_sec_bg"],
+        "btn_default_hover": p["btn_sec_hover"],
+        "btn_primary_bg": p["accent"],
+        "btn_primary_hover": p["accent_hover"],
+        "btn_primary_text": p["accent_text"],
+        "badge_bg": p["bg_subtle"],
+        "tooltip_bg": p["tooltip_bg"],
+        "tooltip_text": p["tooltip_text"],
+        "tooltip_border": p["tooltip_border"],
     }
 
 
@@ -121,10 +91,10 @@ def get_last_fsrs_optimization_timestamp() -> Optional[float]:
 def format_timestamp(ts: Optional[float]) -> str:
     """Format timestamp into readable date string."""
     if not ts:
-        return "Aucune date enregistree"
+        return "Aucune date enregistrée"
     try:
         dt = datetime.fromtimestamp(ts)
-        return dt.strftime("%d/%m/%Y a %H:%M")
+        return dt.strftime("%d/%m/%Y à %H:%M")
     except Exception:
         return "Date invalide"
 
@@ -138,12 +108,13 @@ def get_effective_interval_days() -> Tuple[int, str]:
     last_was_optimal = bool(cfg.get("fsrs_last_was_optimal", False))
 
     if last_was_optimal:
-        return OPTIMAL_DETECTED_INTERVAL_DAYS, "1 semaine (reglages optimaux detectes la derniere fois)"
+        return OPTIMAL_DETECTED_INTERVAL_DAYS, "1 semaine (réglages optimaux détectés la dernière fois)"
 
     weeks = int(cfg.get("fsrs_reminder_interval_weeks", DEFAULT_INTERVAL_WEEKS))
     if weeks < 1:
         weeks = 1
-    return weeks * 7, f"{weeks} semaines"
+    unit = "semaine" if weeks == 1 else "semaines"
+    return weeks * 7, f"{weeks} {unit}"
 
 
 def record_install_time(custom_time: Optional[float] = None) -> None:
@@ -180,8 +151,10 @@ class FSRSReminderDialog(QDialog):
     def setup_ui(self):
         T = self.t
         self.setObjectName("fsrsReminderDialog")
-        self.setWindowTitle("Rappel FSRS — Optimisation des parametres")
+        self.setWindowTitle("Rappel FSRS — Optimisation des paramètres")
         self.setMinimumWidth(520)
+        clamp_dialog_size(self, 560, 440)
+        tooltip_qss = build_tooltip_qss(T, "fsrsReminderDialog")
 
         self.setStyleSheet(f"""
             QDialog#fsrsReminderDialog {{
@@ -194,36 +167,39 @@ class FSRSReminderDialog(QDialog):
                 color: {T['text_main']};
                 background: transparent;
             }}
-            QFrame.card {{
+            QDialog#fsrsReminderDialog QFrame.card {{
                 background-color: {T['bg_card']};
                 border: 1px solid {T['border']};
                 border-radius: 6px;
                 padding: 12px;
             }}
-            QPushButton {{
+            QDialog#fsrsReminderDialog QPushButton {{
                 background-color: {T['btn_default_bg']};
                 color: {T['text_main']};
                 border: 1px solid {T['border']};
-                border-radius: 4px;
+                border-radius: 5px;
                 padding: 6px 14px;
                 font-size: 12.5px;
+                font-weight: 600;
             }}
-            QPushButton:hover {{
+            QDialog#fsrsReminderDialog QPushButton:hover {{
                 background-color: {T['btn_default_hover']};
             }}
-            QRadioButton {{
+            QDialog#fsrsReminderDialog QPushButton[primary="true"] {{
+                background-color: {T['btn_primary_bg']};
+                color: {T['btn_primary_text']};
+                border: none;
+                font-weight: 700;
+            }}
+            QDialog#fsrsReminderDialog QPushButton[primary="true"]:hover {{
+                background-color: {T['btn_primary_hover']};
+            }}
+            QDialog#fsrsReminderDialog QRadioButton {{
                 color: {T['text_main']};
                 font-size: 12.5px;
                 padding: 3px 0;
             }}
-            QToolTip, CustomLabel, QLabel[customTooltip="true"] {{
-                background-color: {T['tooltip_bg']};
-                color: {T['tooltip_text']};
-                border: 1px solid {T['tooltip_border']};
-                border-radius: 6px;
-                padding: 8px 12px;
-                font-size: 12px;
-            }}
+            {tooltip_qss}
         """)
 
         layout = QVBoxLayout(self)
@@ -231,18 +207,18 @@ class FSRSReminderDialog(QDialog):
         layout.setSpacing(14)
 
         # Title
-        title_label = QLabel("Optimisation des parametres FSRS recommandee")
-        title_label.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {T['accent']};")
+        title_label = QLabel("Optimisation des paramètres FSRS recommandée")
+        title_label.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {T['accent_link']};")
         layout.addWidget(title_label)
 
         # Description
         desc_label = QLabel(
-            "Pour adapter l'algorithme a votre historique recent de revisions et "
-            "optimiser la precision du calcul des intervalles, il est recommande de recalculer "
-            "periodiquement vos poids FSRS dans les options de paquet."
+            "Pour adapter l'algorithme à votre historique récent de révisions et "
+            "optimiser la précision du calcul des intervalles, il est recommandé de recalculer "
+            "périodiquement vos poids FSRS dans les options de paquet."
         )
         desc_label.setWordWrap(True)
-        desc_label.setStyleSheet(f"color: {T['text_muted']}; line-height: 1.4;")
+        desc_label.setStyleSheet(f"color: {T['text_muted']};")
         layout.addWidget(desc_label)
 
         # Status Card
@@ -257,21 +233,42 @@ class FSRSReminderDialog(QDialog):
 
         elapsed_str = ""
         if last_ts:
-            days_ago = int((time.time() - last_ts) / 86400)
-            elapsed_str = f" (il y a {days_ago} jour{'s' if days_ago > 1 else ''})"
+            days_ago = max(0, int((time.time() - last_ts) / 86400))
+            if days_ago == 0:
+                elapsed_str = " (aujourd'hui)"
+            elif days_ago == 1:
+                elapsed_str = " (hier)"
+            else:
+                elapsed_str = f" (il y a {days_ago} jours)"
 
-        interval_days, interval_label = get_effective_interval_days()
+        _, interval_label = get_effective_interval_days()
 
         card_layout.addWidget(
-            QLabel(f"<b>Derniere optimisation :</b> {last_date_str}{elapsed_str}")
+            QLabel(f"<b>Dernière optimisation :</b> {last_date_str}{elapsed_str}")
         )
         card_layout.addWidget(
-            QLabel(f"<b>Frequence de rappel configuree :</b> {interval_label}")
+            QLabel(f"<b>Fréquence de rappel configurée :</b> {interval_label}")
         )
 
         cfg = get_config()
+        weeks = max(1, int(cfg.get("fsrs_reminder_interval_weeks", DEFAULT_INTERVAL_WEEKS)))
+        weeks_label = f"{weeks} semaine" if weeks == 1 else f"{weeks} semaines"
+        self._standard_delay_label = weeks_label
+
+        if self.stale_configs:
+            stale_lbl = QLabel(
+                f"<b>Préréglages à vérifier :</b> {', '.join(self.stale_configs[:4])}"
+                + ("..." if len(self.stale_configs) > 4 else "")
+            )
+            stale_lbl.setWordWrap(True)
+            card_layout.addWidget(stale_lbl)
+
         if cfg.get("fsrs_last_was_optimal", False):
-            info_sub = QLabel("Note : Le dernier diagnostic indiquait que les parametres etaient deja optimaux. Le rappel est donc rapproche a 1 semaine.")
+            info_sub = QLabel(
+                "Note : le dernier diagnostic indiquait que les paramètres étaient déjà optimaux. "
+                "Le rappel est donc rapproché à 1 semaine."
+            )
+            info_sub.setWordWrap(True)
             info_sub.setStyleSheet(f"color: {T['text_muted']}; font-size: 11.5px; font-style: italic;")
             card_layout.addWidget(info_sub)
 
@@ -284,13 +281,13 @@ class FSRSReminderDialog(QDialog):
         mark_layout.setContentsMargins(12, 10, 12, 10)
         mark_layout.setSpacing(6)
 
-        mark_title = QLabel("Enregistrer le resultat d'une optimisation :")
+        mark_title = QLabel("Enregistrer le résultat après optimisation :")
         mark_title.setStyleSheet(f"font-weight: 600; color: {T['text_main']};")
         mark_layout.addWidget(mark_title)
 
         self.btn_group = QButtonGroup(self)
-        self.radio_updated = QRadioButton("Parametres mis a jour (nouveaux poids FSRS) -> prochain rappel dans 3 semaines")
-        self.radio_optimal = QRadioButton("Reglages optimaux detectes (deja optimaux) -> prochain rappel dans 1 semaine")
+        self.radio_updated = QRadioButton(f"Paramètres mis à jour (nouveaux poids FSRS) — rappel dans {weeks_label}")
+        self.radio_optimal = QRadioButton("Réglages déjà optimaux détectés — rappel dans 1 semaine")
 
         self.btn_group.addButton(self.radio_updated, 1)
         self.btn_group.addButton(self.radio_optimal, 2)
@@ -303,7 +300,7 @@ class FSRSReminderDialog(QDialog):
         mark_layout.addWidget(self.radio_updated)
         mark_layout.addWidget(self.radio_optimal)
 
-        mark_action_btn = QPushButton("Marquer comme optimise aujourd'hui")
+        mark_action_btn = QPushButton("Marquer comme optimisé aujourd'hui")
         mark_action_btn.clicked.connect(self.on_mark_optimized)
         mark_layout.addWidget(mark_action_btn)
 
@@ -314,6 +311,8 @@ class FSRSReminderDialog(QDialog):
         btn_layout.setSpacing(10)
 
         open_options_btn = QPushButton("Ouvrir les options du paquet...")
+        open_options_btn.setProperty("primary", True)
+        open_options_btn.setDefault(True)
         open_options_btn.clicked.connect(self.on_open_deck_options)
         btn_layout.addWidget(open_options_btn)
 
@@ -324,33 +323,37 @@ class FSRSReminderDialog(QDialog):
         btn_layout.addStretch()
 
         close_btn = QPushButton("Fermer")
-        close_btn.clicked.connect(self.accept)
+        close_btn.clicked.connect(self.reject)
         btn_layout.addWidget(close_btn)
 
         layout.addLayout(btn_layout)
 
     def on_open_deck_options(self):
-        """Open Anki's Deck Options dialog."""
+        """Open Anki's Deck Options dialog for the Anki EDN deck (or current deck)."""
         try:
-            if mw:
-                # Open options of current deck or EDN deck
-                did = mw.col.decks.selected()
+            if mw and mw.col:
+                cfg = get_config()
+                target_name = str(cfg.get("deck_name", "Anki EDN"))
+                did = mw.col.decks.id_for_name(target_name)
+                if not did:
+                    did = mw.col.decks.selected()
                 mw.onDeckOptions(did)
         except Exception as e:
             log(f"[fsrs] Erreur ouverture options: {e}")
+            tooltip(f"Impossible d'ouvrir les options du paquet : {e}", parent=self)
 
     def on_mark_optimized(self):
         was_optimal = self.radio_optimal.isChecked()
         record_optimization(was_optimal=was_optimal)
-        delay_msg = "1 semaine" if was_optimal else "3 semaines"
-        tooltip(f"Date d'optimisation actualisee. Prochain rappel dans {delay_msg}.", period=3000)
+        delay_msg = "1 semaine" if was_optimal else getattr(self, "_standard_delay_label", "3 semaines")
+        tooltip(f"Date d'optimisation actualisée. Prochain rappel dans {delay_msg}.", period=3000)
         self.accept()
 
     def on_snooze(self):
         cfg = get_config()
         cfg["fsrs_snooze_until"] = time.time() + (3 * 86400)
         save_config(cfg)
-        tooltip("Rappel FSRS reporte de 3 jours.", period=2000)
+        tooltip("Rappel FSRS reporté de 3 jours.", period=2000)
         self.accept()
 
 
@@ -414,7 +417,12 @@ def _show_reminder_popup(stale_configs: List[str]) -> None:
     """Show the FSRS reminder pop-up dialog with a brief safety delay."""
     def launch():
         try:
-            if mw and getattr(mw, "col", None) is not None:
+            if (
+                mw
+                and getattr(mw, "col", None) is not None
+                and not mw.progress.busy()
+                and QApplication.activeModalWidget() is None
+            ):
                 dialog = FSRSReminderDialog(mw, stale_configs=stale_configs)
                 dialog.exec()
         except Exception as e:

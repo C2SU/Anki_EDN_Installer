@@ -8,7 +8,7 @@
       "label": "Debloquer un item etudie (Tri intelligent)",
       "scope": "main",
       "default": "Ctrl+Alt+U",
-      "fallbacks": ["Ctrl+Shift+U", "Alt+U"],
+      "fallbacks": ["Ctrl+Alt+Shift+U", "F8"],
       "config_key": "unlock_studied_item"
     },
     {
@@ -31,9 +31,17 @@
       "id": "filtered_decks.empty",
       "label": "Vider tous les paquets filtres EDN",
       "scope": "main",
-      "default": "Ctrl+Alt+E",
-      "fallbacks": ["Ctrl+Shift+E", "Shift+F5"],
+      "default": "Ctrl+Shift+E",
+      "fallbacks": ["Shift+F5", "Ctrl+Alt+E"],
       "config_key": "filtered_decks_empty"
+    },
+    {
+      "id": "filtered_decks.ordered_start_resume",
+      "label": "Revision guidee (commencer / reprendre)",
+      "scope": "main",
+      "default": "Ctrl+Alt+G",
+      "fallbacks": ["Ctrl+Shift+G", "F7"],
+      "config_key": "ordered_session_start_or_resume"
     },
     {
       "id": "filtered_decks.ordered_skip_item",

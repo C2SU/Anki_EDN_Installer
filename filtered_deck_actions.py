@@ -233,13 +233,49 @@ def _shared_card_styles() -> str:
 """
 
 
+def get_quick_actions_visibility(settings: Optional[Dict[str, Any]] = None) -> Dict[str, bool]:
+    """Retourne les drapeaux de visibilité des sous-éléments de l'encadré Actions rapides EDN."""
+    cfg = settings if isinstance(settings, dict) else load_filtered_decks_settings()
+    keys = (
+        "browse",
+        "unsuspend_a",
+        "unsuspend_all",
+        "scaffold_learn_now",
+        "ordered_start",
+        "sort_toggle",
+        "ordered_options",
+    )
+    res: Dict[str, bool] = {}
+    for k in keys:
+        full_k = f"quick_actions_show_{k}"
+        if full_k in cfg:
+            res[k] = bool(cfg[full_k])
+        elif k in cfg:
+            res[k] = bool(cfg[k])
+        else:
+            res[k] = True
+    return res
+
+
+def _get_guided_shortcut_hint() -> str:
+    """Retourne le raccourci actif pour commencer/reprendre la révision guidée."""
+    try:
+        from .ordered_subject_session import _get_start_resume_shortcut
+        return _get_start_resume_shortcut()
+    except Exception:
+        return "Ctrl+Alt+G"
+
+
 def render_action_panel(
     count_a: int,
     count_all: int,
     count_new: int = 0,
     resume_info: Optional[Dict[str, Any]] = None,
+    visibility: Optional[Dict[str, bool]] = None,
 ) -> str:
     """Génère l'encart HTML/CSS sobre des actions rapides EDN (conforme kill-ai-slop)."""
+    vis = get_quick_actions_visibility(visibility)
+
     disabled_a = 'disabled="disabled"' if count_a == 0 else ""
     disabled_all = 'disabled="disabled"' if count_all == 0 else ""
     disabled_scaff = 'disabled="disabled"' if count_new == 0 else ""
@@ -253,44 +289,59 @@ def render_action_panel(
     )
 
     resume_html = ""
-    if resume_info:
+    if resume_info and vis["ordered_start"]:
         r_label = html.escape(str(resume_info.get("label", "EDN")))
         r_idx = int(resume_info.get("index", 1))
         r_tot = int(resume_info.get("total", 1))
-        skip_subject_btn = ""
-        if resume_info.get("has_other_subjects"):
-            skip_subject_btn = (
-                '<button type="button" class="edn-btn" '
-                'onclick="pycmd(\'edn_action:ordered_skip_subject\')" '
-                'title="Passer toute la matière courante en révision ordonnée">'
-                'Passer la matière</button>'
-            )
+        guided_sc = html.escape(_get_guided_shortcut_hint())
         resume_html = (
             f'<div class="edn-resume-row" style="display:flex; justify-content:center; flex-wrap:wrap; gap:8px;">'
             f'<button type="button" class="edn-btn edn-btn-primary" '
             f'onclick="pycmd(\'edn_action:resume_ordered_session\')" '
-            f'title="Reprendre l\'enchaînement automatique des paquets filtrés">'
+            f'title="Reprendre l\'enchaînement automatique des paquets filtrés ({guided_sc})">'
             f'Reprendre l\'enchaînement ({r_label}) '
             f'<span class="edn-badge">{r_idx} / {r_tot}</span>'
             f'</button>'
-            f'<button type="button" class="edn-btn" '
-            f'onclick="pycmd(\'edn_action:ordered_skip_item\')" '
-            f'title="Passer tout l\'item courant en révision ordonnée">'
-            f'Passer l\'item</button>'
-            f'{skip_subject_btn}'
             f'</div>'
         )
+
+    action_buttons: List[str] = []
+    if vis["browse"]:
+        action_buttons.append(
+            '<button type="button" class="edn-btn" onclick="pycmd(\'edn_action:browse\')" '
+            'title="Ouvrir toutes les cartes de cet item dans l\'explorateur">Voir dans l\'explorateur</button>'
+        )
+    if vis["unsuspend_a"]:
+        action_buttons.append(
+            f'<button type="button" class="edn-btn" onclick="pycmd(\'edn_action:unsuspend_a\')" '
+            f'{disabled_a} title="{title_a}">Dé-suspendre rangs A <span class="edn-badge">({count_a})</span></button>'
+        )
+    if vis["unsuspend_all"]:
+        action_buttons.append(
+            f'<button type="button" class="edn-btn" onclick="pycmd(\'edn_action:unsuspend_all\')" '
+            f'{disabled_all} title="{title_all}">Dé-suspendre tout <span class="edn-badge">({count_all})</span></button>'
+        )
+    if vis["scaffold_learn_now"]:
+        action_buttons.append(
+            f'<button type="button" class="edn-btn" onclick="pycmd(\'edn_action:scaffold_learn_now\')" '
+            f'{disabled_scaff} title="{title_scaff}">Tri intelligent + Learn Now <span class="edn-badge">({count_new})</span></button>'
+        )
+
+    if not resume_html and not action_buttons:
+        return ""
+
+    group_html = ""
+    if action_buttons:
+        joined = "\n    ".join(action_buttons)
+        group_html = f"""
+  <div class="edn-actions-group">
+    {joined}
+  </div>"""
 
     return _shared_card_styles() + f"""
 <div class="edn-actions-card">
   <div class="edn-actions-title">Actions rapides EDN</div>
-  {resume_html}
-  <div class="edn-actions-group">
-    <button type="button" class="edn-btn" onclick="pycmd('edn_action:browse')" title="Ouvrir toutes les cartes de cet item dans l'explorateur">Voir dans l'explorateur</button>
-    <button type="button" class="edn-btn" onclick="pycmd('edn_action:unsuspend_a')" {disabled_a} title="{title_a}">Dé-suspendre rangs A <span class="edn-badge">({count_a})</span></button>
-    <button type="button" class="edn-btn" onclick="pycmd('edn_action:unsuspend_all')" {disabled_all} title="{title_all}">Dé-suspendre tout <span class="edn-badge">({count_all})</span></button>
-    <button type="button" class="edn-btn" onclick="pycmd('edn_action:scaffold_learn_now')" {disabled_scaff} title="{title_scaff}">Tri intelligent + Learn Now <span class="edn-badge">({count_new})</span></button>
-  </div>
+  {resume_html}{group_html}
 </div>
 """
 
@@ -305,34 +356,64 @@ def _render_ordered_action_panel(
     notify_enabled: bool,
     sort_by_cards: bool,
     ignore_subdecks: Optional[bool] = None,
+    visibility: Optional[Dict[str, bool]] = None,
 ) -> str:
     """Génère l'encart d'actions rapides pour un conteneur EDN (racine ou matière)."""
+    vis = get_quick_actions_visibility(visibility)
+
+    if not vis["ordered_start"] and not vis["sort_toggle"] and not vis["ordered_options"]:
+        return ""
+
     disabled_start = 'disabled="disabled"' if total_cards == 0 else ""
     checked_attr = 'checked="checked"' if notify_enabled else ""
     sort_label = "Tri : Cartes ↓" if sort_by_cards else "Tri : Numéro"
 
-    ignore_subdecks_html = ""
-    if ignore_subdecks is not None:
-        ignore_checked_attr = 'checked="checked"' if ignore_subdecks else ""
-        ignore_subdecks_html = f"""
+    guided_sc = html.escape(_get_guided_shortcut_hint())
+    full_start_title = f"{start_title} ({guided_sc})"
+
+    group_buttons: List[str] = []
+    if vis["ordered_start"]:
+        group_buttons.append(
+            f'<button type="button" class="edn-btn" onclick="pycmd(\'{start_action}\')" '
+            f'{disabled_start} title="{full_start_title}">{start_label} '
+            f'<span class="edn-badge">{badge_text}</span></button>'
+        )
+    if vis["sort_toggle"]:
+        group_buttons.append(
+            f'<button type="button" class="edn-btn" onclick="pycmd(\'edn_action:toggle_sort_items\')" '
+            f'title="Basculer l\'ordre des matières et items (du plus rempli au plus vide ou par numéro)">{sort_label}</button>'
+        )
+
+    group_html = ""
+    if group_buttons:
+        joined_btns = "\n    ".join(group_buttons)
+        group_html = f"""
+  <div class="edn-actions-group">
+    {joined_btns}
+  </div>"""
+
+    options_html = ""
+    if vis["ordered_options"]:
+        ignore_subdecks_html = ""
+        if ignore_subdecks is not None:
+            ignore_checked_attr = 'checked="checked"' if ignore_subdecks else ""
+            ignore_subdecks_html = f"""
     <label class="edn-actions-option" title="Enchaîne directement item par item sans regrouper par matière (au sein de chaque item : Généralités puis sous-items)">
       <input type="checkbox" {ignore_checked_attr} onchange="pycmd('edn_action:toggle_ordered_ignore_subdecks')" />
       Toutes matières confondues (item par item)
     </label>"""
 
-    return _shared_card_styles() + f"""
-<div class="edn-actions-card">
-  <div class="edn-actions-title">{panel_title}</div>
-  <div class="edn-actions-group">
-    <button type="button" class="edn-btn" onclick="pycmd('{start_action}')" {disabled_start} title="{start_title}">{start_label} <span class="edn-badge">{badge_text}</span></button>
-    <button type="button" class="edn-btn" onclick="pycmd('edn_action:toggle_sort_items')" title="Basculer l'ordre des matières et items (du plus rempli au plus vide ou par numéro)">{sort_label}</button>
-  </div>
+        options_html = f"""
   <div style="display:flex; justify-content:center; flex-wrap:wrap; gap:14px;">
     <label class="edn-actions-option">
       <input type="checkbox" {checked_attr} onchange="pycmd('edn_action:toggle_ordered_notify')" />
       Notifier au changement d'item (bandeau intégré)
     </label>{ignore_subdecks_html}
-  </div>
+  </div>"""
+
+    return _shared_card_styles() + f"""
+<div class="edn-actions-card">
+  <div class="edn-actions-title">{panel_title}</div>{group_html}{options_html}
 </div>
 """
 
@@ -342,6 +423,7 @@ def render_subject_action_panel(
     total_cards: int,
     notify_enabled: bool,
     sort_by_cards: bool,
+    visibility: Optional[Dict[str, bool]] = None,
 ) -> str:
     """Génère l'encart d'actions rapides pour un paquet conteneur de matière EDN."""
     title_start = (
@@ -358,6 +440,7 @@ def render_subject_action_panel(
         total_cards=total_cards,
         notify_enabled=notify_enabled,
         sort_by_cards=sort_by_cards,
+        visibility=visibility,
     )
 
 
@@ -368,6 +451,7 @@ def render_root_action_panel(
     notify_enabled: bool,
     sort_by_cards: bool,
     ignore_subdecks: bool = True,
+    visibility: Optional[Dict[str, bool]] = None,
 ) -> str:
     """Génère l'encart d'actions rapides pour le paquet racine 'EDN - Paquets Filtrés'."""
     title_start = (
@@ -393,6 +477,7 @@ def render_root_action_panel(
         notify_enabled=notify_enabled,
         sort_by_cards=sort_by_cards,
         ignore_subdecks=ignore_subdecks,
+        visibility=visibility,
     )
 
 
@@ -600,6 +685,7 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
 
         if is_edn_root_filtered_deck(deck):
             settings = load_filtered_decks_settings()
+            vis = get_quick_actions_visibility(settings)
             sort_by_cards = bool(settings.get("sort_items_by_cards", False))
             notify_enabled = bool(settings.get("ordered_notify_item_change", True))
             ignore_subdecks = bool(settings.get("ordered_ignore_subdecks", True))
@@ -612,29 +698,36 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
             active_subjects = len({d["subject_short"] for d in leaves})
             active_items = len({d.get("item_key", d["short_label"]) for d in leaves})
             total_cards = sum(d["count"] for d in leaves)
-            content.table += render_root_action_panel(
+            panel_html = render_root_action_panel(
                 active_subjects_count=active_subjects,
                 active_items_count=active_items,
                 total_cards=total_cards,
                 notify_enabled=notify_enabled,
                 sort_by_cards=sort_by_cards,
                 ignore_subdecks=ignore_subdecks,
+                visibility=vis,
             )
+            if panel_html:
+                content.table += panel_html
             return
 
         if is_edn_subject_deck(deck):
             settings = load_filtered_decks_settings()
+            vis = get_quick_actions_visibility(settings)
             sort_by_cards = bool(settings.get("sort_items_by_cards", False))
             notify_enabled = bool(settings.get("ordered_notify_item_change", True))
             leaves = get_subject_ordered_leaf_decks(col, deck["name"], sort_by_cards=sort_by_cards)
             active_items = len({d.get("item_key", d["short_label"]) for d in leaves})
             total_cards = sum(d["count"] for d in leaves)
-            content.table += render_subject_action_panel(
+            panel_html = render_subject_action_panel(
                 active_items_count=active_items,
                 total_cards=total_cards,
                 notify_enabled=notify_enabled,
                 sort_by_cards=sort_by_cards,
+                visibility=vis,
             )
+            if panel_html:
+                content.table += panel_html
             return
 
         if not is_edn_filtered_deck(deck):
@@ -644,6 +737,8 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
         if not queries:
             return
 
+        settings = load_filtered_decks_settings()
+        vis = get_quick_actions_visibility(settings)
         q_browser, q_a, q_all = queries
         count_a, count_all = get_suspended_counts(col, q_a, q_all)
         count_new = len(get_new_active_cids(col, q_browser, deck["id"]))
@@ -660,8 +755,10 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
             count_all=count_all,
             count_new=count_new,
             resume_info=resume_info,
+            visibility=vis,
         )
-        content.table += panel_html
+        if panel_html:
+            content.table += panel_html
     except Exception as e:
         log_error(f"Erreur injection bandeau actions EDN: {e}")
 

@@ -2047,10 +2047,8 @@ def test_dialog_ecos_button_and_search(qapp):
     dialog = FilteredDecksDialog()
     dialog.load_data(mock_curriculum)
 
-    # 1. Verifier la presence du bouton Dedie ECOS directement au contact des matieres (dans tree_group)
-    assert hasattr(dialog, "ecos_btn")
-    assert dialog.ecos_btn.text() == "Générer le Deck ECOS"
-    assert dialog.ecos_btn.parent().title() == "Disciplines et matières à générer"
+    # 1. Verifier la suppression du bouton dedie ECOS dans tree_group
+    assert not hasattr(dialog, "ecos_btn")
 
     # 2. Verifier que ECOS est epingle au tout debut de l'arborescence des matieres
     assert dialog.tree_widget.topLevelItemCount() == 2
@@ -2232,12 +2230,12 @@ def test_unlock_three_progressive_modes_and_scaffolding_sort(temp_unlock_collect
     to_ra, tot_ra, _ = endo.get_mode_counts(MODE_RANG_A)
     to_comp, tot_comp, _ = endo.get_mode_counts(MODE_COMPLET)
 
-    # Progressivité stricte : Essentiel < Rang A complet < Item complet
-    assert 0 < tot_ess < tot_ra < tot_comp
+    # Essentiel inclut Sommaires + Tombé + tous les Rangs A (donc tot_ess == tot_ra < tot_comp)
+    assert 0 < tot_ess == tot_ra < tot_comp
     assert to_ess == tot_ess
     assert to_comp == 8
 
-    # 1. Déblocage en mode Essentiel (sans Learn Now) -> ne doit débloquer ni les Rang B, ni les posologies/antibiothérapie lourdes
+    # 1. Déblocage en mode Essentiel (sans Learn Now) -> débloque tous les Rang A, garde les Rang B suspendus
     res_ess = unlock_studied_item(
         col, endo, mode=MODE_ESSENTIEL, apply_scaffolding=True, learn_now=False, rebuild_filtered=False
     )
@@ -2246,16 +2244,18 @@ def test_unlock_three_progressive_modes_and_scaffolding_sort(temp_unlock_collect
     assert col.get_card(ids_map["n_sommaire"]).queue == 0
     assert col.get_card(ids_map["n_def_a"]).queue == 0
     assert col.get_card(ids_map["n_semio_a"]).queue == 0
-    assert col.get_card(ids_map["n_rx_a"]).queue == -1
+    assert col.get_card(ids_map["n_exam_a"]).queue == 0
+    assert col.get_card(ids_map["n_list_a"]).queue == 0
+    assert col.get_card(ids_map["n_rx_a"]).queue == 0
     assert col.get_card(ids_map["n_exam_b"]).queue == -1
     assert col.get_card(ids_map["n_rx_b"]).queue == -1
 
-    # 2. Passage en mode Rang A complet -> débloque les Rang A restants, garde les Rang B suspendus
+    # 2. Passage en mode Rang A complet -> déjà débloqué par Essentiel, garde les Rang B suspendus
     endo_step2 = search_edn_items(get_all_edn_items(col), "152")[0]
     res_ra = unlock_studied_item(
         col, endo_step2, mode=MODE_RANG_A, apply_scaffolding=True, learn_now=False, rebuild_filtered=False
     )
-    assert res_ra["unsuspended_count"] == (tot_ra - tot_ess)
+    assert res_ra["unsuspended_count"] == 0
     assert col.get_card(ids_map["n_rx_a"]).queue == 0
     assert col.get_card(ids_map["n_list_a"]).queue == 0
     assert col.get_card(ids_map["n_exam_b"]).queue == -1
@@ -2316,9 +2316,9 @@ def test_unlock_item_dialog_and_deck_browser_hook(qapp, temp_unlock_collection):
     assert dlg.selected_item.number == "152"
     assert dlg.scaffolding_cb.isChecked() is True
     assert "natif, sans add-on requis" not in dlg.scaffolding_cb.text()
-    assert dlg.learn_now_cb.isChecked() is True
+    assert dlg.learn_now_cb.isChecked() is False
 
-    # Sélectionner le mode complet et débloquer
+    # Sélectionner le mode complet et débloquer (sans Learn Now par défaut)
     assert dlg.feedback_banner.isHidden() is True
     dlg.mode_cards[MODE_COMPLET].radio.setChecked(True)
     dlg.on_unlock_clicked()
@@ -2326,7 +2326,7 @@ def test_unlock_item_dialog_and_deck_browser_hook(qapp, temp_unlock_collection):
     assert dlg.selected_item.suspended_count == 0
     assert dlg.feedback_banner.isHidden() is False
     assert "152" in dlg.feedback_label.text()
-    assert "Learn Now" in dlg.feedback_label.text()
+    assert "Learn Now" not in dlg.feedback_label.text()
     dlg.close()
 
 
@@ -2389,6 +2389,76 @@ def test_unlock_learn_now_preserves_forward_scaffolding_order(temp_unlock_collec
     assert max(pos[ids_map["n_def_a"]], pos[ids_map["n_semio_a"]]) < pos[ids_map["n_exam_a"]]
     assert pos[ids_map["n_exam_a"]] < pos[ids_map["n_rx_a"]]
     assert pos[ids_map["n_rx_a"]] < pos[ids_map["n_rx_b"]]
+
+
+def test_unlock_learn_now_default_false_and_buries_siblings(qapp, temp_anki_collection):
+    """Vérifie que Learn Now est désactivé par défaut et qu'activé il enfouit les cartes sœurs."""
+    from Anki_EDN_Installer.unlock_item import (
+        MODE_COMPLET,
+        UnlockItemDialog,
+        get_all_edn_items,
+        put_cards_in_learn_now_detailed,
+        search_edn_items,
+        unlock_studied_item,
+    )
+
+    col = temp_anki_collection
+    edn_did = col.decks.id_for_name("Anki EDN")
+    cloze_nt = col.models.by_name("Cloze")
+
+    # Créer une note Cloze à 3 cartes sur l'item 300 : c1, c2 (actives/à débloquer) et c3 (reste suspendue)
+    note = col.new_note(cloze_nt)
+    note.fields[0] = "Endocardite {{c1::fièvre}} et {{c2::souffle}} et {{c3::hémocultures}}"
+    note.tags = ["EDN::item-300-Valvulopathie", "Cardiologie", "Rang_A"]
+    col.add_note(note, edn_did)
+    c1, c2, c3 = [c.id for c in note.cards()]
+    col.sched.suspend_cards([c1, c2, c3])
+
+    # 1. Par défaut dans UnlockItemDialog, learn_now_cb est décoché
+    dlg = UnlockItemDialog(col=col, initial_query="300")
+    assert dlg.learn_now_cb.isChecked() is False
+    dlg.close()
+
+    # 2. Par défaut dans unlock_studied_item, learn_now=False : aucune carte en Learn Now
+    col.sched.unsuspend_cards([c1, c2])
+    item_300 = search_edn_items(get_all_edn_items(col), "300")[0]
+    res_default = unlock_studied_item(
+        col, item_300, mode=MODE_COMPLET, apply_scaffolding=True, rebuild_filtered=False, unsuspend=False
+    )
+    assert res_default["learn_now_count"] == 0
+    assert col.get_card(c1).queue == 0
+    assert col.get_card(c2).queue == 0
+    assert col.get_card(c3).queue == -1
+
+    # 3. Quand learn_now=True : une seule carte par note passe en Learn Now (queue=1),
+    # la carte sœur active (c2) est enfouie (queue=-2), et la carte suspendue (c3) reste suspendue (queue=-1)
+    res_ln = unlock_studied_item(
+        col,
+        item_300,
+        mode=MODE_COMPLET,
+        apply_scaffolding=True,
+        learn_now=True,
+        rebuild_filtered=False,
+        unsuspend=False,
+    )
+    assert res_ln["learn_now_count"] == 1
+    assert res_ln["buried_siblings_count"] == 1
+    assert col.get_card(c1).type == 1 and col.get_card(c1).queue == 1
+    assert col.get_card(c2).queue == -2
+    assert col.get_card(c3).queue == -1
+
+    # 4. Vérification directe avec put_cards_in_learn_now_detailed sur un autre cas (c2 déjà actif, pas dans ordered_cids)
+    note2 = col.new_note(cloze_nt)
+    note2.fields[0] = "Traitement {{c1::amoxicilline}} et {{c2::gentamicine}}"
+    note2.tags = ["EDN::item-300-Valvulopathie", "Cardiologie", "Rang_A"]
+    col.add_note(note2, edn_did)
+    n2_c1, n2_c2 = [c.id for c in note2.cards()]
+
+    ln_cnt, buried_cnt = put_cards_in_learn_now_detailed(col, [n2_c1], bury_siblings=True)
+    assert ln_cnt == 1
+    assert buried_cnt == 1
+    assert col.get_card(n2_c1).type == 1 and col.get_card(n2_c1).queue == 1
+    assert col.get_card(n2_c2).queue == -2
 
 
 def test_unlock_tombe_in_essentiel_and_labels():
@@ -3413,6 +3483,7 @@ def test_ordered_session_undo_guard_prevents_skip(temp_anki_collection, monkeypa
 
     col = temp_anki_collection
     edn_did = col.decks.id("Anki EDN")
+    initial_edn_count = col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", edn_did)
     for idx, cid in enumerate(col.find_cards('deck:"Anki EDN"')):
         c = col.get_card(cid)
         c.type = 2
@@ -3474,6 +3545,7 @@ def test_ordered_item_quantification_and_generalites_first(temp_anki_collection)
 
     col = temp_anki_collection
     edn_did = col.decks.id("Anki EDN")
+    initial_edn_count = col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", edn_did)
 
     # Item 100 : Généralités (1 carte) + Diagnostic (4 cartes) + Traitement (2 cartes) => Total item = 7 cartes
     _add_due_note(col, edn_did, "G1", "B", ["Cardiologie", "EDN::item-100-Test"])
@@ -3545,6 +3617,7 @@ def test_ordered_skip_item_and_skip_subject_and_shortcuts(temp_anki_collection, 
 
     col = temp_anki_collection
     edn_did = col.decks.id("Anki EDN")
+    initial_edn_count = col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", edn_did)
 
     # Cardiologie : Item 100 (Généralités + Diagnostic), Item 110
     _add_due_note(col, edn_did, "CG1", "B", ["Cardiologie", "EDN::item-100-Insuffisance"])
@@ -3610,13 +3683,14 @@ def test_ordered_skip_item_and_skip_subject_and_shortcuts(temp_anki_collection, 
         assert mgr.leaf_decks[mgr.current_index]["item_label"] == "110 - HTA"
         assert len(resets) == 1
 
-        # En pause, l'encart Overview doit proposer Passer l'item et Passer la matière
+        # En pause, l'encart Overview doit proposer Reprendre l'enchaînement mais pas Passer l'item / Passer la matière
         mgr.pause_session(mgr.leaf_decks[mgr.current_index]["did"])
         r_info = mgr.get_resume_info(mgr.leaf_decks[mgr.current_index]["did"])
         assert r_info is not None and r_info["has_other_subjects"] is True
         panel = render_action_panel(0, 0, 0, resume_info=r_info)
-        assert "edn_action:ordered_skip_item" in panel
-        assert "edn_action:ordered_skip_subject" in panel
+        assert "edn_action:resume_ordered_session" in panel
+        assert "edn_action:ordered_skip_item" not in panel
+        assert "edn_action:ordered_skip_subject" not in panel
 
         # Passer la matière -> doit aller directement sur Pneumologie (200 - Asthme)
         assert mgr.skip_current_subject(fake_mw) is True
@@ -3628,12 +3702,13 @@ def test_ordered_skip_item_and_skip_subject_and_shortcuts(temp_anki_collection, 
         assert mgr.active is False
         assert mgr.paused is False
 
-        # Vérifier l'enregistrement des raccourcis Reviewer
-        sc_list = []
-        oss._on_state_shortcuts_will_change("review", sc_list)
-        keys = [k for k, _ in sc_list]
-        assert oss.ORDERED_SKIP_ITEM_DEFAULT in keys
-        assert oss.ORDERED_SKIP_SUBJECT_DEFAULT in keys
+        # Vérifier l'enregistrement des raccourcis Reviewer et Overview
+        for st in ("review", "overview"):
+            sc_list = []
+            oss._on_state_shortcuts_will_change(st, sc_list)
+            keys = [k for k, _ in sc_list]
+            assert oss.ORDERED_SKIP_ITEM_DEFAULT in keys
+            assert oss.ORDERED_SKIP_SUBJECT_DEFAULT in keys
 
         # Vérifier le menu contextuel du Reviewer : rien si session inactive
         class _DummySignal:
@@ -3671,3 +3746,398 @@ def test_ordered_skip_item_and_skip_subject_and_shortcuts(temp_anki_collection, 
         assert any("Passer la matière" in t and oss.ORDERED_SKIP_SUBJECT_DEFAULT in t for t in action_texts)
     finally:
         save_filtered_decks_settings(orig_cfg)
+
+
+def test_start_or_resume_ordered_session(temp_anki_collection, monkeypatch):
+    """Vérifie start_or_resume_session (racine/matière, reprise en pause, déjà active, racine absente)."""
+    from types import SimpleNamespace
+    from Anki_EDN_Installer import ordered_subject_session as oss
+    from Anki_EDN_Installer.filtered_decks import load_filtered_decks_settings, save_filtered_decks_settings
+
+    col = temp_anki_collection
+    edn_did = col.decks.id("Anki EDN")
+    initial_edn_count = col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", edn_did)
+    _add_due_note(col, edn_did, "C100", "B", ["Cardiologie", "EDN::item-100-Insuffisance"])
+
+    fake_mw = SimpleNamespace(
+        col=col,
+        state="deckBrowser",
+        moveToState=lambda st: None,
+        reset=lambda: None,
+        overview=SimpleNamespace(refresh=lambda: None),
+    )
+    monkeypatch.setattr(oss, "mw", fake_mw)
+
+    mgr = oss.OrderedSubjectSessionManager()
+    monkeypatch.setattr(mgr, "_show_banner", lambda *a, **k: None)
+
+    # Sans paquet racine EDN -> False proprement
+    assert mgr.start_or_resume_session(fake_mw) is False
+
+    # Création de l'arborescence
+    col.decks.add_normal_deck_with_name(ROOT_DECK_NAME)
+    sp_did = col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Cardiologie").id
+    fdid = col.decks.new_filtered(f"{ROOT_DECK_NAME}::Cardiologie::100 - Insuffisance")
+    d = col.decks.get(fdid)
+    d["terms"] = [['deck:"Anki EDN" "tag:EDN::item-100-Insuffisance*" is:due', 9999, 6]]
+    d["resched"] = True
+    col.decks.save(d)
+    col.sched.rebuild_filtered_deck(fdid)
+
+    orig_cfg = load_filtered_decks_settings()
+    try:
+        cfg = dict(orig_cfg)
+        cfg["sort_items_by_cards"] = False
+        save_filtered_decks_settings(cfg)
+
+        # En Overview sur une matière -> démarre cette matière
+        fake_mw.state = "overview"
+        col.decks.select(sp_did)
+        assert mgr.start_or_resume_session(fake_mw) is True
+        assert mgr.active is True
+        assert mgr.subject_short_name == "Cardiologie"
+
+        # Déjà active -> retourne True sans réinitialiser
+        assert mgr.start_or_resume_session(fake_mw) is True
+        assert mgr.active is True
+
+        # En pause -> reprend la session
+        mgr.pause_session(fdid)
+        assert mgr.paused is True
+        assert mgr.start_or_resume_session(fake_mw) is True
+        assert mgr.active is True
+        assert mgr.paused is False
+    finally:
+        save_filtered_decks_settings(orig_cfg)
+
+
+def test_quick_actions_visibility_toggles():
+    """Vérifie que les sous-éléments de l'encadré Actions rapides EDN respectent les réglages de visibilité."""
+    from Anki_EDN_Installer.filtered_deck_actions import (
+        render_action_panel,
+        render_subject_action_panel,
+        render_root_action_panel,
+    )
+
+    all_off = {
+        "quick_actions_show_browse": False,
+        "quick_actions_show_unsuspend_a": False,
+        "quick_actions_show_unsuspend_all": False,
+        "quick_actions_show_scaffold_learn_now": False,
+        "quick_actions_show_ordered_start": False,
+        "quick_actions_show_sort_toggle": False,
+        "quick_actions_show_ordered_options": False,
+    }
+    resume_info = {"label": "Cardiologie", "index": 1, "total": 3, "has_other_subjects": True}
+
+    assert render_action_panel(2, 5, 1, resume_info=resume_info, visibility=all_off) == ""
+    assert render_subject_action_panel(3, 10, True, False, visibility=all_off) == ""
+    assert render_root_action_panel(2, 3, 10, True, False, True, visibility=all_off) == ""
+
+    only_browse = {**all_off, "quick_actions_show_browse": True}
+    panel_browse = render_action_panel(2, 5, 1, resume_info=resume_info, visibility=only_browse)
+    assert "edn_action:browse" in panel_browse
+    assert "edn_action:unsuspend_a" not in panel_browse
+    assert "edn_action:resume_ordered_session" not in panel_browse
+
+    only_sort = {**all_off, "quick_actions_show_sort_toggle": True}
+    panel_root = render_root_action_panel(2, 3, 10, True, False, True, visibility=only_sort)
+    assert "edn_action:toggle_sort_items" in panel_root
+    assert "edn_action:start_ordered_root" not in panel_root
+    assert "edn_action:toggle_ordered_notify" not in panel_root
+
+
+def test_sync_registered_shortcuts_updates_qaction_from_broker(monkeypatch):
+    """Vérifie que sync_registered_shortcuts resynchronise un QAction avec le raccourci arbitré (ex: Alt+G)."""
+    from types import SimpleNamespace
+    from aqt.qt import QAction, QKeySequence, QMenu, Qt
+    import Anki_EDN_Installer.shared_menu as sm
+
+    fake_menu = QMenu()
+    fake_registry = {
+        "filtered_decks": {
+            "name": "Paquets Filtrés",
+            "description": "",
+            "default_enabled": True,
+            "actions": [],
+        }
+    }
+
+    class _FakeBroker:
+        def __init__(self):
+            self.on_change_cb = None
+
+        def claim(self, action_id, label, scope, preferred, addon_id, addon_name, on_change=None):
+            self.on_change_cb = on_change
+            return "Alt+G"
+
+    fake_mw = SimpleNamespace(shortcut_broker=None)
+    monkeypatch.setattr(sm, "mw", fake_mw)
+    monkeypatch.setattr(sm, "_get_registry", lambda: fake_registry)
+    monkeypatch.setattr(sm, "get_edn_menu", lambda: fake_menu)
+    monkeypatch.setattr(sm, "is_module_enabled", lambda _m: True)
+    monkeypatch.setattr(sm, "get_config", lambda: {"modules": {}, "shortcuts": {}})
+
+    action = sm.register_action(
+        "filtered_decks",
+        "Révision guidée (commencer / reprendre)",
+        lambda: None,
+        shortcut="Ctrl+Alt+G",
+        shortcut_key="ordered_session_start_or_resume",
+        shortcut_context=Qt.ShortcutContext.WindowShortcut,
+    )
+    assert action is not None
+    assert action.shortcut().toString() == "Ctrl+Alt+G"
+
+    # Le broker est initialisé plus tard lors de profile_did_open
+    broker = _FakeBroker()
+    fake_mw.shortcut_broker = broker
+    sm.sync_registered_shortcuts()
+    assert action.shortcut().toString() == "Alt+G"
+
+    # Un hot-reload via on_change met à jour immédiatement le QAction
+    assert broker.on_change_cb is not None
+    broker.on_change_cb("Ctrl+Shift+G")
+    assert action.shortcut().toString() == "Ctrl+Shift+G"
+
+
+def test_start_or_resume_ordered_session_ignores_qaction_bool(monkeypatch):
+    """Vérifie que start_or_resume_ordered_session(False/True) issu de QAction.triggered(bool) utilise mw."""
+    from types import SimpleNamespace
+    import Anki_EDN_Installer.ordered_subject_session as oss
+
+    fake_mw = SimpleNamespace(sentinel="main_window")
+    monkeypatch.setattr(oss, "mw", fake_mw)
+    captured = []
+    monkeypatch.setattr(
+        oss.session_manager,
+        "start_or_resume_session",
+        lambda parent_mw=None: captured.append(parent_mw) or True,
+    )
+
+    assert oss.start_or_resume_ordered_session(False) is True
+    assert oss.start_or_resume_ordered_session(True) is True
+    assert captured == [fake_mw, fake_mw]
+
+
+def test_start_session_banner_hides_shortcut_hint(temp_anki_collection, monkeypatch):
+    """Vérifie que la notification de début de session ordonnée n'affiche aucun raccourci."""
+    from types import SimpleNamespace
+    import Anki_EDN_Installer.ordered_subject_session as oss
+
+    col = temp_anki_collection
+    edn_did = col.decks.id("Anki EDN")
+    initial_edn_count = col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", edn_did)
+    _add_due_note(col, edn_did, "Q1", "R1", ["Cardiologie", "EDN::item-100-Insuffisance"])
+
+    col.decks.add_normal_deck_with_name(ROOT_DECK_NAME)
+    sp_did = col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Cardiologie").id
+    fdid = col.decks.new_filtered(f"{ROOT_DECK_NAME}::Cardiologie::100 - Insuffisance")
+    d = col.decks.get(fdid)
+    d["terms"] = [['deck:"Anki EDN" "tag:EDN::item-100-Insuffisance*" is:due', 9999, 6]]
+    d["resched"] = True
+    col.decks.save(d)
+    col.sched.rebuild_filtered_deck(fdid)
+
+    fake_mw = SimpleNamespace(
+        col=col,
+        state="overview",
+        moveToState=lambda st: None,
+        reset=lambda: None,
+    )
+    monkeypatch.setattr(oss, "mw", fake_mw)
+
+    mgr = oss.OrderedSubjectSessionManager()
+    banners = []
+    monkeypatch.setattr(mgr, "_show_banner", lambda pmw, title, sub: banners.append((title, sub)))
+
+    assert mgr.start_session(fake_mw, sp_did, notify_on_change=True) is True
+    assert len(banners) == 1
+    _, subtitle = banners[0]
+    assert "Passer l'item" not in subtitle
+    assert oss.ORDERED_SKIP_ITEM_DEFAULT not in subtitle
+
+
+def test_ordered_session_notification_uses_native_tooltip(monkeypatch):
+    """Vérifie que _show_banner utilise l'infobulle native Anki avec uniquement matière et item."""
+    from types import SimpleNamespace
+    import Anki_EDN_Installer.ordered_subject_session as oss
+
+    calls = []
+    fake_mw = SimpleNamespace(app=object())
+    monkeypatch.setattr(oss, "mw", fake_mw)
+    monkeypatch.setattr(oss, "tooltip", lambda msg, **kw: calls.append((msg, kw)))
+
+    mgr = oss.OrderedSubjectSessionManager()
+    mgr._show_banner(fake_mw, "Cardiologie — 203 - Dyspnee", "4 carte(s) • Item 1 / 2")
+
+    assert len(calls) == 1
+    assert calls[0][0] == "Cardiologie — 203 - Dyspnee"
+    assert "carte(s)" not in calls[0][0]
+    assert "1 / 2" not in calls[0][0]
+
+
+def test_build_filtered_query_accent_variants_for_specialty():
+    """Vérifie que les spécialités accentuées incluent aussi la variante sans accent."""
+    q_nephro = build_filtered_query(
+        edn_deck="Anki EDN",
+        item_tag="EDN::item-264-Insuffisance-rénale-chronique",
+        specialty="Néphrologie",
+        scope="volet_matiere",
+        card_filter="due_only",
+    )
+    assert "(tag:Néphrologie* or tag:Nephrologie*)" in q_nephro
+
+    q_cardio = build_filtered_query(
+        edn_deck="Anki EDN",
+        item_tag="EDN::item-224-HTA",
+        specialty="Cardiologie",
+        scope="volet_matiere",
+        card_filter="due_only",
+    )
+    assert "tag:Cardiologie*" in q_cardio
+    assert " or tag:Cardiologie*" not in q_cardio
+
+
+def test_personal_cards_with_tag_variants_included_in_filtered_deck(temp_anki_collection):
+    """
+    Vérifie qu'une carte personnelle taggée Néphrologie/Nephrologie et un item de néphrologie
+    (avec variante de tag EDN::item-264, sans accent, ou sans préfixe EDN::) est fusionnée
+    dans l'item canonique et incluse dans le paquet filtré généré.
+    """
+    col = temp_anki_collection
+    edn_did = col.decks.id("Anki EDN")
+    initial_edn_count = col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", edn_did)
+
+    # 2 cartes officielles
+    for i in range(2):
+        _add_due_note(col, edn_did, f"Qoff{i}", f"Roff{i}", ["Néphrologie", "EDN::item-264-Insuffisance-rénale-chronique"])
+
+    # 3 cartes personnelles avec variantes réalistes de tags
+    personal_tag_sets = [
+        ["Nephrologie", "EDN::item-264-Insuffisance-rénale-chronique"],
+        ["Néphrologie", "EDN::item-264"],
+        ["Nephrologie", "item-264-Insuffisance-renale-chronique"],
+    ]
+    for idx, tset in enumerate(personal_tag_sets):
+        _add_due_note(col, edn_did, f"Qperso{idx}", f"Rperso{idx}", tset)
+
+    curriculum = analyze_edn_curriculum(col=col, threshold_pct=40.0)
+    nephro_items = curriculum["specialties"]["Néphrologie"]["items"]
+    items_264 = [it for it in nephro_items if it["item_num"] == 264]
+    assert len(items_264) == 1
+    it264 = items_264[0]
+    assert it264["spec_cards"] == 5
+    assert "EDN::item-264-Insuffisance-rénale-chronique" in it264["tag_variants"]
+    assert "EDN::item-264" in it264["tag_variants"]
+    assert "item-264-Insuffisance-renale-chronique" in it264["tag_variants"]
+
+    res = generate_filtered_hierarchy(
+        selected_specialties=["Néphrologie"],
+        curriculum_data=curriculum,
+        options={"scope": "volet_matiere", "card_filter": "due_only", "rebuild": True},
+        col=col,
+        selected_items={"Néphrologie": [it264["tag"]]},
+    )
+    assert res["success"] is True
+    assert res["rebuilt_cards"] == 5
+
+    # Toutes les cartes ajoutées (officielles + personnelles) doivent être déplacées hors de 'Anki EDN'
+    remaining_in_edn = col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", edn_did)
+    assert remaining_in_edn == initial_edn_count
+
+
+def test_subtag_has_children_scoped_per_specialty(temp_anki_collection):
+    """
+    Vérifie qu'un sous-tag enfant présent uniquement dans une autre spécialité n'exclut pas
+    les cartes du sous-tag parent dans la spécialité courante.
+    """
+    col = temp_anki_collection
+    edn_did = col.decks.id("Anki EDN")
+    initial_edn_count = col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", edn_did)
+
+    _add_due_note(col, edn_did, "Q1", "R1", ["Néphrologie", "EDN::item-261-Néphropathies-glomérulaires::GNRP"])
+    _add_due_note(col, edn_did, "Q2", "R2", ["Immunologie", "EDN::item-261-Néphropathies-glomérulaires::GNRP::Goodpasture"])
+
+    curriculum = analyze_edn_curriculum(col=col, threshold_pct=40.0)
+    nephro_items = curriculum["specialties"]["Néphrologie"]["items"]
+    it261 = [it for it in nephro_items if it["item_num"] == 261][0]
+    gnrp_sub = [s for s in it261["subtags"] if s["subtag"] == "GNRP"][0]
+    assert '-"tag:' not in gnrp_sub["tag_query"]
+
+
+def test_home_filtered_decks_button_and_unlock_visibility(monkeypatch):
+    """Vérifie le bouton Générateur de paquets filtrés sur l'accueil et son routage pycmd."""
+    from types import SimpleNamespace
+    from Anki_EDN_Installer import card_styles, unlock_item, filtered_decks_dialog
+
+    monkeypatch.setattr(unlock_item, "is_filtered_decks_home_button_enabled", lambda: True)
+    monkeypatch.setattr(card_styles, "load_prefs", lambda: {**card_styles.DEFAULT_PREFS, "enableUnlockItemTool": True})
+
+    content = SimpleNamespace(stats="<div>Stats</div>")
+    unlock_item.on_deck_browser_will_render_content(None, content)
+    assert unlock_item.HOME_BUTTON_ELEMENT_ID in content.stats
+    assert unlock_item.HOME_FILTERED_DECKS_BUTTON_ID in content.stats
+    assert "pycmd('edn_unlock_item')" in content.stats
+    assert "pycmd('edn_open_filtered_decks')" in content.stats
+    assert "Générateur de paquets filtrés" in content.stats
+
+    # Idempotence
+    before = content.stats
+    unlock_item.on_deck_browser_will_render_content(None, content)
+    assert content.stats == before
+
+    # Quand enableUnlockItemTool=False, le bouton Paquets Filtrés reste présent sans HOME_BUTTON_ELEMENT_ID
+    monkeypatch.setattr(card_styles, "load_prefs", lambda: {**card_styles.DEFAULT_PREFS, "enableUnlockItemTool": False})
+    content_no_unlock = SimpleNamespace(stats="<div>Stats</div>")
+    unlock_item.on_deck_browser_will_render_content(None, content_no_unlock)
+    assert unlock_item.HOME_BUTTON_ELEMENT_ID not in content_no_unlock.stats
+    assert unlock_item.HOME_FILTERED_DECKS_BUTTON_ID in content_no_unlock.stats
+    assert "pycmd('edn_open_filtered_decks')" in content_no_unlock.stats
+
+    # Routage pycmd('edn_open_filtered_decks')
+    opened = []
+    monkeypatch.setattr(filtered_decks_dialog, "open_filtered_decks_dialog", lambda parent=None: opened.append(parent))
+    handled = unlock_item.on_unlock_webview_js_message((False, None), "edn_open_filtered_decks", None)
+    assert handled == (True, None)
+    assert len(opened) == 1
+
+
+def test_deck_browser_only_shortcut_lifecycle(qapp, monkeypatch):
+    """Vérifie que deck_browser_only=True n'active le raccourci que sur deckBrowser."""
+    from types import SimpleNamespace
+    from aqt.qt import QAction, QMenu, Qt
+    from Anki_EDN_Installer import shared_menu
+
+    fake_menu = QMenu()
+    fake_mw = SimpleNamespace(state="deckBrowser", _edn_registered_modules={})
+
+    monkeypatch.setattr(shared_menu, "mw", fake_mw)
+    monkeypatch.setattr(shared_menu, "get_edn_menu", lambda: fake_menu)
+    monkeypatch.setattr(shared_menu, "is_module_enabled", lambda mod: True)
+    monkeypatch.setattr(shared_menu, "get_shortcut", lambda key, default: default)
+
+    shared_menu.register_module("test_mod", "Test Mod", "Test")
+    act = shared_menu.register_action(
+        "test_mod",
+        "Débloquer un item étudié...",
+        lambda: None,
+        shortcut="Ctrl+Alt+U",
+        shortcut_key="unlock_studied_item_test",
+        deck_browser_only=True,
+    )
+    assert isinstance(act, QAction)
+    assert act.shortcutContext() == Qt.ShortcutContext.WindowShortcut
+    assert act.shortcut().toString() == "Ctrl+Alt+U"
+
+    # Passage en révision -> raccourci vidé
+    shared_menu._sync_deck_browser_only_shortcuts("review", "deckBrowser")
+    assert act.shortcut().toString() == ""
+
+    # Passage en aperçu -> reste vidé
+    shared_menu._sync_deck_browser_only_shortcuts("overview", "review")
+    assert act.shortcut().toString() == ""
+
+    # Retour au menu principal -> raccourci restauré
+    shared_menu._sync_deck_browser_only_shortcuts("deckBrowser", "overview")
+    assert act.shortcut().toString() == "Ctrl+Alt+U"
