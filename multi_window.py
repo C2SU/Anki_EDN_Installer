@@ -195,15 +195,25 @@ if not getattr(DialogManager, "_multi_window_patched", False):
         onsuccess -- the function to call when the last window is closed.
         """
         _clean_dead_references(self)
+        onsuccess_called = False
+
+        def safe_onsuccess():
+            nonlocal onsuccess_called
+            if onsuccess_called:
+                return
+            onsuccess_called = True
+            if callable(onsuccess):
+                onsuccess()
+
         def callback():
             """Call onsuccess if all window (except main) are closed."""
             if self.allClosed():
-                onsuccess()
+                safe_onsuccess()
             else:
                 # still waiting for others to close
                 pass
         if self.allClosed():
-            onsuccess()
+            safe_onsuccess()
             return
 
         closed_instances = set()
@@ -229,5 +239,7 @@ if not getattr(DialogManager, "_multi_window_patched", False):
                 inst = entry[1]
                 if inst is not None and id(inst) in closed_instances:
                     entry[1] = None
-        return old_closeAll(self, onsuccess)
+        if onsuccess_called:
+            return None
+        return old_closeAll(self, safe_onsuccess)
     DialogManager.closeAll = closeAll
