@@ -164,3 +164,59 @@ def test_setup_assistant_rebuild_no_ghost_widgets(qtbot):
     qtbot.wait(20)
     rebuilt_btn_count = len(dlg.presets_widget.findChildren(QPushButton))
     assert rebuilt_btn_count == initial_btn_count
+
+
+def test_settings_dialog_live_card_preview(monkeypatch, qtbot):
+    """Vérifie que l'aperçu en direct de Réglages Cartes réagit aux options et au reset."""
+    mock_mw = MagicMock()
+    mock_mw.addonManager.allAddons.return_value = ["1957538407"]
+    mock_mw.addonManager.isEnabled.return_value = True
+    mock_mw.pm.profile = {}
+    mock_mw.pm.name = "TestProfile"
+    mock_mw.col = MagicMock()
+    monkeypatch.setattr("Anki_EDN_Installer.settings_dialog.mw", mock_mw)
+
+    dlg = EDNSettingsDialog()
+    qtbot.addWidget(dlg)
+    dlg.show()
+    qtbot.wait(20)
+
+    assert hasattr(dlg, "preview_card_outer")
+    assert hasattr(dlg, "preview_rank_bar")
+
+    # Rank bar color changes with rank toggle
+    dlg.cb_rank.setChecked(True)
+    assert dlg.rank_color_a in dlg.preview_rank_bar.styleSheet()
+
+    # Icons and tombe stars visibility toggles
+    dlg.cb_icons.setChecked(False)
+    assert dlg.preview_icons_lbl.isHidden() is True
+    dlg.cb_icons.setChecked(True)
+    assert dlg.preview_icons_lbl.isHidden() is False
+
+    dlg.cb_tombe_stars.setChecked(False)
+    assert dlg.preview_tombe_lbl.isHidden() is True
+    dlg.cb_tombe_stars.setChecked(True)
+    dlg.spin_max_tombe_stars.setValue(2)
+    assert dlg.preview_tombe_lbl.text() == "★★"
+
+    # Symbol tooltips underline toggle
+    dlg.cb_symbol_tooltips.setChecked(True)
+    assert "border-bottom" in dlg.preview_text_lbl.text()
+    dlg.cb_symbol_tooltips.setChecked(False)
+    assert "border-bottom" not in dlg.preview_text_lbl.text()
+
+    # Dual flag gradient when both new + real flag active
+    dlg.cb_flags.setChecked(True)
+    dlg.cb_virtual_new_pc.setChecked(True)
+    dlg.cb_dual_flags_review.setChecked(True)
+    idx_both = dlg.combo_preview_state.findData("both")
+    dlg.combo_preview_state.setCurrentIndex(idx_both)
+    assert "qlineargradient" in dlg.preview_card_outer.styleSheet()
+
+    # Reset restores preview defaults
+    with patch("aqt.utils.askUser", return_value=True), patch("aqt.utils.tooltip"):
+        dlg.reset_to_defaults()
+    assert "border-bottom" in dlg.preview_text_lbl.text()
+    assert dlg.preview_tombe_lbl.text() == "★★★"
+

@@ -11,7 +11,7 @@ import json
 import sys
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from aqt import gui_hooks, mw
 from aqt.qt import *
@@ -663,10 +663,19 @@ def is_dark_mode() -> bool:
 
 EDITOR_SYMBOL_JS = r"""
 (function() {
-    if (window._ednSymPickerInit) return;
-    window._ednSymPickerInit = true;
-    window._ednSymSavedRange = null;
-    window._ednSymSavedEditable = null;
+    if (window._ednSymPickerVersion === 3) return;
+    window._ednSymPickerVersion = 3;
+    if (!window._ednSymSavedRange) window._ednSymSavedRange = null;
+    if (!window._ednSymSavedEditable) window._ednSymSavedEditable = null;
+    if (!window._ednSymSavedBookmark) window._ednSymSavedBookmark = null;
+
+    function _getDeepActiveElement() {
+        var el = document.activeElement;
+        while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+            el = el.shadowRoot.activeElement;
+        }
+        return el;
+    }
 
     function _findEditable(node) {
         var cur = node;
@@ -687,53 +696,276 @@ EDITOR_SYMBOL_JS = r"""
         return null;
     }
 
+    function _getFieldIndexForEditable(editable) {
+        var cur = editable;
+        while (cur) {
+            if (cur.nodeType === 1 && cur.classList && cur.classList.contains('field-container')) {
+                var raw = cur.getAttribute('data-index');
+                if (raw !== null && raw !== '') {
+                    var parsed = parseInt(raw, 10);
+                    if (!isNaN(parsed)) return parsed;
+                }
+            }
+            if (cur.parentNode) {
+                cur = cur.parentNode;
+            } else if (cur.host) {
+                cur = cur.host;
+            } else {
+                cur = null;
+            }
+        }
+        var root = editable && editable.getRootNode ? editable.getRootNode() : null;
+        var host = root && root.host ? root.host : null;
+        var rtes = document.querySelectorAll('.rich-text-editable');
+        for (var i = 0; i < rtes.length; i++) {
+            if (rtes[i] === editable || rtes[i] === host) {
+                return i;
+            }
+        }
+        return null;
+    }
+
+    function _getNodePath(root, node) {
+        if (!root || !node) return null;
+        if (node === root) return [];
+        var path = [];
+        var cur = node;
+        while (cur && cur !== root) {
+            var parent = cur.parentNode;
+            if (!parent) return null;
+            var idx = Array.prototype.indexOf.call(parent.childNodes, cur);
+            if (idx < 0) return null;
+            path.unshift(idx);
+            cur = parent;
+        }
+        return cur === root ? path : null;
+    }
+
+    function _resolveNodePath(root, path) {
+        if (!root || !Array.isArray(path)) return null;
+        var cur = root;
+        for (var i = 0; i < path.length; i++) {
+            var idx = path[i];
+            if (!cur.childNodes || idx < 0 || idx >= cur.childNodes.length) {
+                return null;
+            }
+            cur = cur.childNodes[idx];
+        }
+        return cur;
+    }
+
+    function _clampOffset(node, offset) {
+        if (!node) return 0;
+        var maxLen = node.nodeType === 3 ? (node.nodeValue ? node.nodeValue.length : 0) : node.childNodes.length;
+        return Math.max(0, Math.min(offset || 0, maxLen));
+    }
+
+    function _createRangeFromBookmark(editable, bookmark) {
+        if (!editable || !bookmark) return null;
+        var startNode = _resolveNodePath(editable, bookmark.startPath);
+        if (!startNode) return null;
+        var endNode = _resolveNodePath(editable, bookmark.endPath) || startNode;
+        try {
+            var r = document.createRange();
+            r.setStart(startNode, _clampOffset(startNode, bookmark.startOffset));
+            r.setEnd(endNode, _clampOffset(endNode, bookmark.endOffset));
+            return r;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function _findEditableInContainer(container) {
+        if (!container) return null;
+        var rte = container.classList && container.classList.contains('rich-text-editable')
+            ? container
+            : container.querySelector('.rich-text-editable');
+        if (rte && rte.shadowRoot) {
+            var shadowEd = rte.shadowRoot.querySelector('anki-editable[contenteditable="true"], [contenteditable="true"]');
+            if (shadowEd) return shadowEd;
+        }
+        var fallback = container.querySelector('anki-editable[contenteditable="true"], [contenteditable="true"]');
+        if (fallback && fallback.closest && fallback.closest('.CodeMirror')) {
+            return null;
+        }
+        return fallback;
+    }
+
+    function _findEditableByFieldIndex(fieldIndex) {
+        if (fieldIndex === null || fieldIndex === undefined) return null;
+        var container = document.querySelector('.field-container[data-index="' + fieldIndex + '"]');
+        var found = _findEditableInContainer(container);
+        if (found) return found;
+        var rtes = document.querySelectorAll('.rich-text-editable');
+        if (fieldIndex >= 0 && fieldIndex < rtes.length) {
+            return _findEditableInContainer(rtes[fieldIndex]);
+        }
+        return null;
+    }
+
+    function _findFirstEditable() {
+        var rtes = document.querySelectorAll('.rich-text-editable');
+        for (var i = 0; i < rtes.length; i++) {
+            var ed = _findEditableInContainer(rtes[i]);
+            if (ed) return ed;
+        }
+        return document.querySelector('anki-editable[contenteditable="true"], [contenteditable="true"]');
+    }
+
+    function _findCodeMirror(fieldIndex) {
+        var active = _getDeepActiveElement();
+        var cmEl = active && active.closest ? active.closest('.CodeMirror') : null;
+        if (!cmEl && fieldIndex !== null && fieldIndex !== undefined) {
+            var container = document.querySelector('.field-container[data-index="' + fieldIndex + '"]');
+            if (container) {
+                var candidate = container.querySelector('.CodeMirror');
+                if (candidate && candidate.offsetParent !== null) {
+                    cmEl = candidate;
+                }
+            }
+        }
+        if (cmEl && cmEl.CodeMirror && typeof cmEl.CodeMirror.replaceSelection === 'function') {
+            return cmEl.CodeMirror;
+        }
+        return null;
+    }
+
     function _getActiveSelection() {
-        var active = document.activeElement;
+        var active = _getDeepActiveElement();
+        if (active && active.getRootNode) {
+            var root = active.getRootNode();
+            if (root && typeof root.getSelection === 'function') {
+                var s = root.getSelection();
+                if (s && s.rangeCount > 0) return s;
+            }
+        }
         if (active && active.shadowRoot && typeof active.shadowRoot.getSelection === 'function') {
-            var s = active.shadowRoot.getSelection();
-            if (s && s.rangeCount > 0) return s;
+            var s2 = active.shadowRoot.getSelection();
+            if (s2 && s2.rangeCount > 0) return s2;
         }
         return window.getSelection();
     }
 
-    function _saveCaret() {
-        try {
-            var sel = _getActiveSelection();
-            if (!sel || sel.rangeCount === 0) return;
-            var range = sel.getRangeAt(0);
-            var ed = _findEditable(range.startContainer);
-            if (ed) {
-                window._ednSymSavedRange = range.cloneRange();
-                window._ednSymSavedEditable = ed;
-            }
-        } catch (e) {}
+    function _buildBookmark(editable, range) {
+        if (!editable || !range) return null;
+        var startPath = _getNodePath(editable, range.startContainer);
+        var endPath = _getNodePath(editable, range.endContainer);
+        if (!startPath || !endPath) return null;
+        return {
+            fieldIndex: _getFieldIndexForEditable(editable),
+            startPath: startPath,
+            startOffset: range.startOffset,
+            endPath: endPath,
+            endOffset: range.endOffset
+        };
     }
 
-    document.addEventListener('selectionchange', _saveCaret, true);
-    document.addEventListener('keyup', _saveCaret, true);
-    document.addEventListener('mouseup', _saveCaret, true);
-    document.addEventListener('focusin', _saveCaret, true);
-
-    function _dispatchInput(editable) {
-        if (!editable) return;
+    function _saveCaret() {
+        if (window._ednSymRestoringFocus) return;
         try {
-            editable.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-            if (editable.shadowRoot) {
-                var inner = editable.shadowRoot.querySelector('[contenteditable="true"]');
-                if (inner) {
-                    inner.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            var sel = _getActiveSelection();
+            if (sel && sel.rangeCount > 0) {
+                var range = sel.getRangeAt(0);
+                var ed = _findEditable(range.startContainer);
+                if (ed) {
+                    window._ednSymSavedRange = range.cloneRange();
+                    window._ednSymSavedEditable = ed;
+                    var bm = _buildBookmark(ed, range);
+                    if (bm) window._ednSymSavedBookmark = bm;
+                    return;
+                }
+            }
+            var activeEd = _findEditable(_getDeepActiveElement());
+            if (activeEd) {
+                window._ednSymSavedEditable = activeEd;
+                if (
+                    window._ednSymSavedRange &&
+                    (!window._ednSymSavedRange.startContainer ||
+                     !window._ednSymSavedRange.startContainer.isConnected ||
+                     !activeEd.contains(window._ednSymSavedRange.startContainer))
+                ) {
+                    window._ednSymSavedRange = null;
                 }
             }
         } catch (e) {}
     }
 
-    window._ednInsertSymbolText = function(text) {
-        var targetEditable = window._ednSymSavedEditable;
-        if (!targetEditable || !document.contains(targetEditable)) {
-            targetEditable = _findEditable(document.activeElement);
+    window._ednSymSaveCaretFn = _saveCaret;
+    function _onCaretEvent() {
+        if (window._ednSymSaveCaretFn) window._ednSymSaveCaretFn();
+    }
+
+    if (!window._ednSymListenersAttached) {
+        window._ednSymListenersAttached = true;
+        document.addEventListener('selectionchange', _onCaretEvent, true);
+        document.addEventListener('keyup', _onCaretEvent, true);
+        document.addEventListener('mouseup', _onCaretEvent, true);
+        document.addEventListener('focusin', _onCaretEvent, true);
+    }
+    if (!window._ednSymInputListenerAttached) {
+        window._ednSymInputListenerAttached = true;
+        document.addEventListener('input', _onCaretEvent, true);
+    }
+
+    function _dispatchInput(editable, text) {
+        if (!editable) return;
+        try {
+            if (typeof InputEvent === 'function') {
+                editable.dispatchEvent(new InputEvent('input', {
+                    bubbles: true,
+                    composed: true,
+                    inputType: 'insertText',
+                    data: text || ''
+                }));
+                return;
+            }
+        } catch (e) {}
+        try {
+            editable.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        } catch (e2) {}
+    }
+
+    function _createFallbackEndRange(focusTarget) {
+        var r = document.createRange();
+        var lastEl = focusTarget.lastElementChild;
+        if (lastEl && (lastEl.tagName === 'UL' || lastEl.tagName === 'OL')) {
+            var items = lastEl.querySelectorAll('li');
+            if (items.length > 0) {
+                var lastLi = items[items.length - 1];
+                r.selectNodeContents(lastLi);
+                r.collapse(false);
+                return r;
+            }
+        }
+        r.selectNodeContents(focusTarget);
+        r.collapse(false);
+        return r;
+    }
+
+    window._ednInsertSymbolText = function(text, fieldIndex, shouldFocus) {
+        var cm = _findCodeMirror(fieldIndex);
+        if (cm) {
+            try {
+                if (shouldFocus !== false && typeof cm.focus === 'function') {
+                    cm.focus();
+                }
+                cm.replaceSelection(text);
+                return true;
+            } catch (e) {}
+        }
+
+        var targetEditable = null;
+        if (fieldIndex !== null && fieldIndex !== undefined) {
+            targetEditable = _findEditableByFieldIndex(fieldIndex);
         }
         if (!targetEditable) {
-            targetEditable = document.querySelector('anki-editable, [contenteditable="true"]');
+            targetEditable = _findEditable(_getDeepActiveElement());
+        }
+        if (!targetEditable || !targetEditable.isConnected) {
+            targetEditable = window._ednSymSavedEditable;
+        }
+        if (!targetEditable || !targetEditable.isConnected) {
+            targetEditable = _findFirstEditable();
         }
         if (!targetEditable) return false;
 
@@ -743,32 +975,73 @@ EDITOR_SYMBOL_JS = r"""
             if (inner) focusTarget = inner;
         }
 
-        try {
-            if (document.hasFocus()) {
-                focusTarget.focus();
-            }
-        } catch (e) {}
-
-        var sel = (targetEditable.shadowRoot && typeof targetEditable.shadowRoot.getSelection === 'function')
-            ? targetEditable.shadowRoot.getSelection()
-            : window.getSelection();
-
-        var range = window._ednSymSavedRange;
-        if (range) {
-            try {
-                if (sel) {
-                    sel.removeAllRanges();
-                    sel.addRange(range);
-                }
-            } catch (e) {
-                range = null;
+        var range = null;
+        if (window._ednSymSavedBookmark) {
+            var bm = window._ednSymSavedBookmark;
+            var targetIdx = _getFieldIndexForEditable(focusTarget);
+            var sameField = (
+                (bm.fieldIndex !== null && bm.fieldIndex !== undefined && bm.fieldIndex === targetIdx) ||
+                window._ednSymSavedEditable === focusTarget ||
+                window._ednSymSavedEditable === targetEditable
+            );
+            if (sameField) {
+                range = _createRangeFromBookmark(focusTarget, bm);
             }
         }
 
+        var savedRange = window._ednSymSavedRange;
+        if (
+            !range &&
+            savedRange &&
+            savedRange.startContainer &&
+            savedRange.startContainer.isConnected &&
+            focusTarget.contains(savedRange.startContainer)
+        ) {
+            range = savedRange.cloneRange();
+        }
+
+        window._ednSymRestoringFocus = true;
+        try {
+            if (shouldFocus !== false) {
+                try {
+                    focusTarget.focus();
+                } catch (e) {}
+            }
+
+            var root = focusTarget.getRootNode ? focusTarget.getRootNode() : document;
+            var sel = (root && typeof root.getSelection === 'function')
+                ? root.getSelection()
+                : window.getSelection();
+
+            if (!range && sel && sel.rangeCount > 0) {
+                var curRange = sel.getRangeAt(0);
+                if (curRange && curRange.startContainer && focusTarget.contains(curRange.startContainer)) {
+                    range = curRange.cloneRange();
+                }
+            }
+
+            if (!range) {
+                range = _createFallbackEndRange(focusTarget);
+            }
+
+            if (range && sel) {
+                try {
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                } catch (e) {}
+            }
+        } finally {
+            window._ednSymRestoringFocus = false;
+        }
+
+        var beforeHtml = focusTarget.innerHTML;
+        var beforeText = focusTarget.textContent;
         var inserted = false;
-        if (document.hasFocus()) {
+
+        if (shouldFocus !== false && document.hasFocus()) {
             try {
-                inserted = document.execCommand('insertText', false, text);
+                document.execCommand('insertText', false, text);
+                inserted = (focusTarget.innerHTML !== beforeHtml || focusTarget.textContent !== beforeText);
             } catch (e) {
                 inserted = false;
             }
@@ -776,11 +1049,6 @@ EDITOR_SYMBOL_JS = r"""
 
         if (!inserted) {
             try {
-                if (!range) {
-                    range = document.createRange();
-                    range.selectNodeContents(focusTarget);
-                    range.collapse(false);
-                }
                 range.deleteContents();
                 var textNode = document.createTextNode(text);
                 range.insertNode(textNode);
@@ -792,7 +1060,11 @@ EDITOR_SYMBOL_JS = r"""
                     sel.addRange(afterRange);
                 }
                 window._ednSymSavedRange = afterRange.cloneRange();
-                inserted = true;
+                window._ednSymSavedEditable = focusTarget;
+                var afterBm = _buildBookmark(focusTarget, afterRange);
+                if (afterBm) window._ednSymSavedBookmark = afterBm;
+                _dispatchInput(focusTarget, text);
+                inserted = (focusTarget.innerHTML !== beforeHtml || focusTarget.textContent !== beforeText);
             } catch (e) {
                 inserted = false;
             }
@@ -800,32 +1072,99 @@ EDITOR_SYMBOL_JS = r"""
             _saveCaret();
         }
 
-        _dispatchInput(targetEditable);
         return inserted;
     };
 })();
 """
 
 
-def build_insert_symbol_js(symbol: str) -> str:
+def build_insert_symbol_js(
+    symbol: str,
+    field_index: Optional[int] = None,
+    should_focus: bool = True,
+) -> str:
     """Build safe JS call to insert a symbol at the saved editor caret."""
-    return f"(function(){{ if (window._ednInsertSymbolText) window._ednInsertSymbolText({json.dumps(symbol)}); }})();"
+    focus_arg = "true" if should_focus else "false"
+    return (
+        "(function(){ if (window._ednInsertSymbolText) "
+        f"return window._ednInsertSymbolText({json.dumps(symbol)}, {json.dumps(field_index)}, {focus_arg}); "
+        "return false; })();"
+    )
 
 
-def insert_symbol_in_editor(editor, symbol: str, keep_popup_focus: bool = False) -> None:
+def insert_symbol_in_editor(
+    editor,
+    symbol: str,
+    keep_popup_focus: bool = False,
+    field_index: Optional[int] = None,
+    on_result: Optional[Callable[[bool], None]] = None,
+) -> None:
     """Inject helper JS if needed and insert symbol into the Anki editor."""
     if not editor or not getattr(editor, "web", None):
+        if on_result is not None:
+            on_result(False)
         return
+
+    resolved_field = field_index if field_index is not None else getattr(editor, "currentField", None)
+    should_focus = not keep_popup_focus
+
+    def _do_insert() -> None:
+        try:
+            web = getattr(editor, "web", None)
+            if not web:
+                if on_result is not None:
+                    on_result(False)
+                return
+            web.eval(EDITOR_SYMBOL_JS)
+            js_call = build_insert_symbol_js(
+                symbol,
+                field_index=resolved_field,
+                should_focus=should_focus,
+            )
+            if hasattr(web, "evalWithCallback"):
+                def _on_done(res) -> None:
+                    ok = bool(res)
+                    if not ok:
+                        log(
+                            f"[editor_symbols_picker] Insertion symbole ignoree "
+                            f"(aucun champ editable trouve) pour {symbol!r} (field={resolved_field})"
+                        )
+                    if on_result is not None:
+                        try:
+                            on_result(ok)
+                        except Exception:
+                            pass
+                web.evalWithCallback(js_call, _on_done)
+            else:
+                web.eval(js_call)
+                if on_result is not None:
+                    on_result(True)
+        except Exception as e:
+            log(f"[editor_symbols_picker] Erreur insertion symbole: {e}")
+            if on_result is not None:
+                try:
+                    on_result(False)
+                except Exception:
+                    pass
+
     if not keep_popup_focus:
+        try:
+            parent_win = getattr(editor, "parentWindow", None)
+            if parent_win and hasattr(parent_win, "activateWindow"):
+                parent_win.activateWindow()
+        except Exception:
+            pass
         try:
             editor.web.setFocus()
         except Exception:
             pass
-    try:
-        editor.web.eval(EDITOR_SYMBOL_JS)
-        editor.web.eval(build_insert_symbol_js(symbol))
-    except Exception as e:
-        log(f"[editor_symbols_picker] Erreur insertion symbole: {e}")
+        try:
+            QTimer.singleShot(40, _do_insert)
+            return
+        except Exception:
+            pass
+
+    _do_insert()
 
 
 # ---------------------------------------------------------------------------
@@ -1043,6 +1382,7 @@ class EditorSymbolsPopup(QDialog):
     def __init__(self, editor, parent=None):
         super().__init__(parent)
         self.editor = editor
+        self._target_field_index = getattr(editor, "currentField", None)
         self.setObjectName("ednSymbolsPopup")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowFlags(
@@ -1285,18 +1625,37 @@ class EditorSymbolsPopup(QDialog):
         shift_held = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
         record_recent_symbol(entry.symbol)
 
+        def _show_feedback(ok: bool) -> None:
+            try:
+                if ok:
+                    msg = format_insertion_tip(entry.symbol, entry.primary_shortcut)
+                    tooltip(msg, period=2800)
+                else:
+                    tooltip(
+                        "Impossible d'insérer le symbole : cliquez d'abord dans un champ de la carte.",
+                        period=3000,
+                    )
+            except Exception:
+                pass
+
         if not shift_held:
             self.close()
-            insert_symbol_in_editor(self.editor, entry.symbol, keep_popup_focus=False)
+            insert_symbol_in_editor(
+                self.editor,
+                entry.symbol,
+                keep_popup_focus=False,
+                field_index=self._target_field_index,
+                on_result=_show_feedback,
+            )
         else:
-            insert_symbol_in_editor(self.editor, entry.symbol, keep_popup_focus=True)
+            insert_symbol_in_editor(
+                self.editor,
+                entry.symbol,
+                keep_popup_focus=True,
+                field_index=self._target_field_index,
+                on_result=_show_feedback,
+            )
             self._refresh_recents()
-
-        try:
-            msg = format_insertion_tip(entry.symbol, entry.primary_shortcut)
-            tooltip(msg, period=2800)
-        except Exception:
-            pass
 
     def _on_footer_action(self, installed: bool) -> None:
         self.close()
@@ -1375,6 +1734,11 @@ def on_editor_init(editor) -> None:
         log(f"[editor_symbols_picker] Erreur injection JS editor_did_init: {e}")
 
 
+def on_editor_did_load_note(editor) -> None:
+    """Ensure caret tracking & insertion JS is active once the note DOM is loaded."""
+    on_editor_init(editor)
+
+
 def on_editor_init_buttons(buttons: List[str], editor) -> List[str]:
     """Add the 'Symboles' button to the Anki editor toolbar when enabled."""
     if not is_editor_symbols_button_enabled():
@@ -1399,6 +1763,8 @@ def init_editor_symbols_picker_hooks() -> None:
     if _HOOKS_REGISTERED:
         return
     gui_hooks.editor_did_init.append(on_editor_init)
+    if hasattr(gui_hooks, "editor_did_load_note"):
+        gui_hooks.editor_did_load_note.append(on_editor_did_load_note)
     gui_hooks.editor_did_init_buttons.append(on_editor_init_buttons)
     _HOOKS_REGISTERED = True
     log("[editor_symbols_picker] Palette symboles editeur initialisee.")

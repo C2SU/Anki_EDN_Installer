@@ -773,7 +773,6 @@ def _write_prefs_to_media_folder(prefs: dict):
             color_b = prefs.get("rank_color_b", DEFAULT_PREFS["rank_color_b"])
             color_c = prefs.get("rank_color_c", DEFAULT_PREFS["rank_color_c"])
             show_rank = "true" if prefs.get("showRankBadge", False) else "false"
-            show_tips = "true" if prefs.get("showSymbolTooltips", True) else "false"
 
             js_content = (
                 f"var edn_prefs = {json.dumps(prefs, ensure_ascii=False)};\n"
@@ -789,9 +788,6 @@ def _write_prefs_to_media_folder(prefs: dict):
                 f"            `.bar.edn-rang-C, .barHider.edn-rang-C, .edn-rang-bar.edn-rang-C {{ background-color: {color_c} !important; }}` +\n"
                 f"            `.edn-specialty-icons.edn-rang-C, .edn-tombe-stars.edn-rang-C {{ border-color: {color_c} !important; }}`;\n"
                 f"    }}\n"
-                f"    if ({show_tips}) {{\n"
-                f"        cssText += '.edn-sym-tip {{ border-bottom: 1px dotted rgba(100, 116, 139, 0.55); cursor: help; }}';\n"
-                f"    }}\n"
                 f"    if (cssText) {{\n"
                 f"        var s = document.getElementById('edn-dynamic-card-styles');\n"
                 f"        if (!s) {{\n"
@@ -803,8 +799,6 @@ def _write_prefs_to_media_folder(prefs: dict):
                 f"    }}\n"
                 f"}})();\n"
             )
-            if prefs.get("showSymbolTooltips", True):
-                js_content += "\n" + get_symbol_tooltips_js() + "\n"
             with open(js_path, "w", encoding="utf-8") as f:
                 f.write(js_content)
             print(f"[EDN Card Styles] Prefs ecrites dans _edn_prefs.js")

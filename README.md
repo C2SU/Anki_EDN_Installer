@@ -73,7 +73,7 @@ Accessible depuis l'écran d'accueil, le menu **Anki EDN**, le générateur de p
 ## Dépannage express
 
 - **Avant toute synchronisation majeure ou désinstallation** : videz vos paquets filtrés avec `Ctrl + Shift + E`.
-- **Réappliquer les réglages du tutoriel** : `Anki EDN > Rétablir les réglages du tuto...` (ne resuspend jamais vos cartes).
+- **Réappliquer les réglages du tutoriel** : `Anki EDN > Assistant d'installation & réglages du tuto...` (ne resuspend jamais vos cartes).
 
 ---
 

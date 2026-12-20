@@ -200,7 +200,7 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
 
         <h2>1. Assistant d'installation en 3 étapes</h2>
         <p>
-            L'assistant intégré (<b>Anki EDN &gt; Rétablir les réglages du tuto...</b>) automatise l'ensemble de la mise en route :
+            L'assistant intégré (<b>Anki EDN &gt; Assistant d'installation &amp; réglages du tuto...</b>) automatise l'ensemble de la mise en route :
         </p>
         <ol>
             <li><b>Étape 1 — Extensions :</b> télécharge les 5 greffons indispensables (AnkiCollab, Lier les Cartes, EDN Stat, BetterSearch, Symbols As You Type) et importe les symboles médicaux.</li>
@@ -215,7 +215,7 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
         </p>
         <ol>
             <li>La réparation s'exécute automatiquement à l'étape 3 de l'assistant et après les installations AnkiCollab.</li>
-            <li>En cas de besoin manuel, ouvrez <b>Anki EDN &gt; Rétablir les réglages du tuto...</b> et cochez <b>Réparation des NID</b>.</li>
+            <li>En cas de besoin manuel, ouvrez <b>Anki EDN &gt; Assistant d'installation &amp; réglages du tuto...</b> et cochez <b>Réparation des NID</b>.</li>
         </ol>
 
         <h2>3. Paramètres de révision recommandés &amp; FSRS</h2>
@@ -268,7 +268,7 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
             Pour empêcher AnkiCollab d'écraser vos modifications lors des mises à jour :
         </p>
         <ul>
-            <li>Activez l'option dans <b>Anki EDN &gt; Paramètres EDN...</b> (onglet <b>Addons et Outils</b>).</li>
+            <li>Activez l'option dans <b>Anki EDN &gt; Paramètres EDN...</b> (section <b>Outils &amp; Maintenance</b>).</li>
             <li>Vos champs personnalisés sont alors balisés avec des étiquettes de protection de champs.</li>
             <li>Le champ <i>Erreurs faites</i> est quant à lui strictement personnel et n'est jamais écrasé.</li>
         </ul>
@@ -281,7 +281,7 @@ def get_guide_html(dark: bool = False, updated: bool = False) -> str:
             <li>Groupe Facebook des externes : <a href="https://facebook.com/groups/anki.ecni">facebook.com/groups/anki.ecni</a></li>
         </ul>
         <p style="font-size: 11.5px; color: #7f848e; margin-top: 16px;">
-            Vous pouvez relancer l'assistant d'installation depuis le menu <b>Anki EDN &gt; Rétablir les réglages du tuto...</b>
+            Vous pouvez relancer l'assistant d'installation depuis le menu <b>Anki EDN &gt; Assistant d'installation &amp; réglages du tuto...</b>
         </p>
     </body>
     </html>

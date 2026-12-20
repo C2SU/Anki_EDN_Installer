@@ -13,12 +13,15 @@ if ADDON_DIR not in sys.path:
 from Anki_EDN_Installer.editor_symbols_picker import (
     CONFIG_KEY_RECENT_SYMBOLS,
     CONFIG_KEY_SHOW_BUTTON,
+    EDITOR_SYMBOL_JS,
     ESSENTIAL_EDN_SYMBOLS,
     build_insert_symbol_js,
     build_symbol_catalog,
     filter_symbols,
     format_insertion_tip,
     get_recent_symbols,
+    init_editor_symbols_picker_hooks,
+    insert_symbol_in_editor,
     on_editor_init_buttons,
     record_recent_symbol,
 )
@@ -124,6 +127,96 @@ def test_on_editor_init_buttons_respects_config():
 
 def test_build_insert_symbol_js_escapes_safely():
     """JS insertion snippet safely JSON-encodes special characters like backslashes."""
-    js = build_insert_symbol_js('"/!\\"')
+    js = build_insert_symbol_js('"/!\\"', field_index=2, should_focus=False)
     assert "_ednInsertSymbolText" in js
     assert '\\"/!\\\\\\"' in js
+    assert ", 2, false)" in js
+
+    js_default = build_insert_symbol_js("☐")
+    assert ", null, true)" in js_default
+
+
+def test_editor_symbol_js_supports_shadow_dom():
+    """EDITOR_SYMBOL_JS uses Shadow DOM-safe connectivity, path bookmarks, and fieldIndex-first resolution."""
+    assert "document.contains(targetEditable)" not in EDITOR_SYMBOL_JS
+    assert "targetEditable.isConnected" in EDITOR_SYMBOL_JS
+    assert "savedRange.startContainer.isConnected" in EDITOR_SYMBOL_JS
+    assert "getRootNode" in EDITOR_SYMBOL_JS
+    assert ".rich-text-editable" in EDITOR_SYMBOL_JS
+    assert "_ednSymPickerVersion === 3" in EDITOR_SYMBOL_JS
+    assert "_getNodePath" in EDITOR_SYMBOL_JS
+    assert "_resolveNodePath" in EDITOR_SYMBOL_JS
+    assert "_createRangeFromBookmark" in EDITOR_SYMBOL_JS
+    assert EDITOR_SYMBOL_JS.index("_findEditableByFieldIndex(fieldIndex)") < EDITOR_SYMBOL_JS.index("window._ednSymSavedEditable;")
+
+
+def test_insert_symbol_in_editor_passes_field_and_respects_focus():
+    """insert_symbol_in_editor uses editor.currentField fallback and schedules/executes insertion."""
+    mock_editor = MagicMock()
+    mock_editor.currentField = 1
+    mock_editor.web = MagicMock()
+
+    # keep_popup_focus=True runs immediately without setFocus
+    insert_symbol_in_editor(mock_editor, "☐", keep_popup_focus=True)
+    mock_editor.web.setFocus.assert_not_called()
+    mock_editor.web.eval.assert_called_once_with(EDITOR_SYMBOL_JS)
+    mock_editor.web.evalWithCallback.assert_called_once()
+    js_arg = mock_editor.web.evalWithCallback.call_args[0][0]
+    assert ", 1, false)" in js_arg
+
+    # keep_popup_focus=False calls setFocus and schedules via QTimer.singleShot
+    mock_editor.reset_mock()
+    with patch("Anki_EDN_Installer.editor_symbols_picker.QTimer.singleShot") as mock_timer:
+        mock_timer.side_effect = lambda _ms, fn: fn()
+        insert_symbol_in_editor(mock_editor, "→", keep_popup_focus=False, field_index=3)
+        mock_editor.web.setFocus.assert_called_once()
+        mock_timer.assert_called_once()
+        assert mock_timer.call_args[0][0] == 40
+        js_arg2 = mock_editor.web.evalWithCallback.call_args[0][0]
+        assert ", 3, true)" in js_arg2
+
+
+def test_insert_symbol_in_editor_on_result_and_activate_window():
+    """insert_symbol_in_editor activates parentWindow and reports JS insertion outcome."""
+    mock_editor = MagicMock()
+    mock_editor.currentField = 0
+    mock_editor.parentWindow = MagicMock()
+    mock_editor.web = MagicMock()
+
+    results = []
+
+    def _eval_ok(_js, cb):
+        cb(True)
+
+    mock_editor.web.evalWithCallback.side_effect = _eval_ok
+    with patch("Anki_EDN_Installer.editor_symbols_picker.QTimer.singleShot", side_effect=lambda _ms, fn: fn()):
+        insert_symbol_in_editor(mock_editor, "☐", keep_popup_focus=False, on_result=results.append)
+
+    mock_editor.parentWindow.activateWindow.assert_called_once()
+    assert results == [True]
+
+    results.clear()
+    mock_editor.web.evalWithCallback.side_effect = lambda _js, cb: cb(False)
+    insert_symbol_in_editor(mock_editor, "☐", keep_popup_focus=True, on_result=results.append)
+    assert results == [False]
+
+
+def test_init_editor_symbols_picker_hooks_registers_load_note():
+    """init_editor_symbols_picker_hooks registers editor_did_init, editor_did_load_note, and buttons."""
+    import Anki_EDN_Installer.editor_symbols_picker as mod
+
+    fake_hooks = MagicMock()
+    fake_hooks.editor_did_init = []
+    fake_hooks.editor_did_load_note = []
+    fake_hooks.editor_did_init_buttons = []
+
+    old_registered = mod._HOOKS_REGISTERED
+    try:
+        mod._HOOKS_REGISTERED = False
+        with patch.object(mod, "gui_hooks", fake_hooks):
+            init_editor_symbols_picker_hooks()
+            assert mod.on_editor_init in fake_hooks.editor_did_init
+            assert mod.on_editor_did_load_note in fake_hooks.editor_did_load_note
+            assert mod.on_editor_init_buttons in fake_hooks.editor_did_init_buttons
+    finally:
+        mod._HOOKS_REGISTERED = old_registered

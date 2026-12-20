@@ -307,7 +307,7 @@ def install_addons(on_complete: Optional[Callable] = None) -> None:
             import_edn_symbols(force=True)
         except Exception:
             pass
-        set_state(stage="addons_installed")
+        set_state(stage="addons_installed", banner_dismissed=False)
         if on_complete:
             on_complete()
         return
@@ -318,7 +318,7 @@ def install_addons(on_complete: Optional[Callable] = None) -> None:
             import_edn_symbols(force=True)
         except Exception:
             pass
-        set_state(stage="addons_installed")
+        set_state(stage="addons_installed", banner_dismissed=False)
         if on_complete:
             on_complete()
         else:
@@ -591,7 +591,7 @@ def finalize(col=None) -> None:
 
     def done(_=None) -> None:
         trigger_nid_repair()
-        set_state(stage="done")
+        set_state(stage="done", banner_dismissed=False)
         try:
             from .shared_menu import get_config, save_config
             shared_cfg = get_config()
@@ -1401,7 +1401,7 @@ class EDNSetupAssistantDialog(QDialog):
                 self.install_addons_btn.setEnabled(True)
                 return
 
-            set_state(stage="addons_installed")
+            set_state(stage="addons_installed", banner_dismissed=False)
             try:
                 from .symbols_importer import import_edn_symbols
                 import_edn_symbols(force=True)
@@ -1839,7 +1839,7 @@ class EDNSetupAssistantDialog(QDialog):
         self.reject()
         if self.is_startup and getattr(mw, "app", None):
             tooltip(
-                "Assistant reporté. Retrouvez-le à tout moment dans Anki EDN > Rétablir les réglages du tuto.",
+                "Assistant reporté. Retrouvez-le à tout moment dans Anki EDN > Assistant d'installation & réglages du tuto...",
                 period=3500
             )
 
@@ -1887,7 +1887,7 @@ class EDNSetupAssistantDialog(QDialog):
         all_ok = all(ok for _, ok, _ in reports)
         if all_ok:
             try:
-                set_state(stage="done")
+                set_state(stage="done", banner_dismissed=False)
                 from .shared_menu import get_config, save_config
                 shared_cfg = get_config()
                 shared_cfg["setup_assistant_shown"] = True
@@ -1896,6 +1896,11 @@ class EDNSetupAssistantDialog(QDialog):
                 save_config(shared_cfg)
             except Exception:
                 pass
+            if mw and getattr(mw, "deckBrowser", None):
+                try:
+                    mw.deckBrowser.refresh()
+                except Exception:
+                    pass
             self.accept()
             lines = [f"• [OK] {label} : {msg}" for label, _, msg in reports]
             report_txt = "\n".join(lines) if lines else "Aucune option sélectionnée."
@@ -2076,6 +2081,145 @@ def check_startup_assistant() -> None:
         print(f"[setup_assistant] Erreur vérification démarrage: {e}")
 
 
+SETUP_BANNER_ELEMENT_ID = "edn-setup-resume-banner"
+_SETUP_BANNER_HOOKS_INSTALLED = False
+
+
+def get_incomplete_setup_info(col=None) -> Optional[dict]:
+    """Return current unfinished setup step metadata, or None if complete or dismissed."""
+    try:
+        from .shared_menu import get_config
+        shared_cfg = get_config()
+    except Exception:
+        shared_cfg = {}
+
+    st = get_state()
+    if (
+        st.get("stage") == "done"
+        or shared_cfg.get("setup_assistant_completed", False)
+        or st.get("banner_dismissed", False)
+    ):
+        return None
+
+    missing = detect_required_addons_status().get("missing", [])
+    if missing:
+        return {
+            "step": 1,
+            "total": 3,
+            "label": "Extensions indispensables à installer",
+            "cta": "Reprendre l'installation",
+        }
+
+    target_col = col if col is not None else (getattr(mw, "col", None) if mw else None)
+    if deck_card_count(target_col) == 0:
+        return {
+            "step": 2,
+            "total": 3,
+            "label": "Téléchargement du paquet Anki EDN (AnkiCollab)",
+            "cta": "Reprendre l'installation",
+        }
+
+    statuses = detect_all_setup_statuses(col=target_col)
+    if not all(s.get("done", False) for s in statuses.values()):
+        return {
+            "step": 3,
+            "total": 3,
+            "label": "Finalisation des réglages recommandés",
+            "cta": "Finaliser l'installation",
+        }
+
+    return None
+
+
+def render_deck_browser_setup_banner(
+    stats_html: str,
+    col=None,
+    info: Optional[dict] = None,
+) -> str:
+    """Prepend a sober resume banner to DeckBrowser stats when EDN setup is unfinished."""
+    existing = stats_html or ""
+    if SETUP_BANNER_ELEMENT_ID in existing:
+        return existing
+
+    if info is None:
+        info = get_incomplete_setup_info(col=col)
+    if not info:
+        return existing
+
+    step = int(info.get("step", 1))
+    total = int(info.get("total", 3))
+    label = str(info.get("label", ""))
+    cta = str(info.get("cta", "Reprendre l'installation"))
+
+    banner_html = (
+        f'<div id="{SETUP_BANNER_ELEMENT_ID}" '
+        'style="max-width: 640px; margin: 12px auto 8px auto; padding: 9px 14px; '
+        'border-radius: 6px; border: 1px solid var(--border, #94a3b8); '
+        'background: var(--canvas-elevated, rgba(148, 163, 184, 0.10)); '
+        'color: var(--fg, inherit); font-size: 12.5px; line-height: 1.45; '
+        'display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">'
+        f'<span><b>Installation Anki EDN en cours (étape {step}/{total})</b> : {label}</span>'
+        '<span style="display: inline-flex; align-items: center; gap: 8px;">'
+        '<button type="button" onclick="pycmd(\'edn_resume_setup\'); return false;" '
+        'style="cursor: pointer; padding: 4px 12px; border-radius: 5px; '
+        'border: 1px solid var(--link, #2563eb); background: var(--link, #2563eb); '
+        'color: #ffffff; font-size: 12px; font-weight: 600; font-family: inherit;">'
+        f'{cta}</button>'
+        '<button type="button" onclick="pycmd(\'edn_dismiss_setup_banner\'); return false;" '
+        'style="cursor: pointer; padding: 4px 10px; border-radius: 5px; '
+        'border: 1px solid var(--border, #94a3b8); background: transparent; '
+        'color: var(--fg-subtle, inherit); font-size: 12px; font-family: inherit;">'
+        'Masquer</button>'
+        '</span>'
+        '</div>'
+    )
+    return f"{banner_html}{existing}"
+
+
+def on_deck_browser_will_render_setup_banner(deck_browser: Any, content: Any) -> None:
+    """DeckBrowser hook: show resume banner if setup is incomplete."""
+    try:
+        if hasattr(content, "stats"):
+            col = getattr(mw, "col", None) if mw else None
+            content.stats = render_deck_browser_setup_banner(content.stats or "", col=col)
+    except Exception as e:
+        print(f"[setup_assistant] Erreur bandeau reprise: {e}")
+
+
+def on_setup_banner_webview_message(
+    handled: Tuple[bool, Any],
+    message: str,
+    context: Any,
+) -> Tuple[bool, Any]:
+    """Handle pycmd actions from the DeckBrowser setup resume banner."""
+    if message == "edn_resume_setup":
+        try:
+            open_setup_assistant_dialog(parent=mw, is_startup=False)
+        except Exception as e:
+            print(f"[setup_assistant] Erreur reprise installation: {e}")
+        return (True, None)
+    if message == "edn_dismiss_setup_banner":
+        try:
+            set_state(banner_dismissed=True)
+            if mw and getattr(mw, "deckBrowser", None):
+                mw.deckBrowser.refresh()
+        except Exception as e:
+            print(f"[setup_assistant] Erreur masquage bandeau: {e}")
+        return (True, None)
+    return handled
+
+
 def init_setup_assistant_hooks() -> None:
-    """Hook startup verification into profile_did_open."""
+    """Hook startup verification into profile_did_open and DeckBrowser resume banner."""
+    global _SETUP_BANNER_HOOKS_INSTALLED
     gui_hooks.profile_did_open.append(check_startup_assistant)
+    if not _SETUP_BANNER_HOOKS_INSTALLED:
+        if hasattr(gui_hooks, "deck_browser_will_render_content"):
+            gui_hooks.deck_browser_will_render_content.append(
+                on_deck_browser_will_render_setup_banner
+            )
+        if hasattr(gui_hooks, "webview_did_receive_js_message"):
+            gui_hooks.webview_did_receive_js_message.append(
+                on_setup_banner_webview_message
+            )
+        _SETUP_BANNER_HOOKS_INSTALLED = True

@@ -689,3 +689,62 @@ def test_max_tombe_stars_default_and_note_types():
         assert "Math.min(tombeLabels.length, 3)" not in content, f"{fname} still hardcodes 3 stars"
 
 
+def test_incomplete_setup_banner_and_dismiss(monkeypatch):
+    """Vérifie la détection d'installation inachevée, le rendu idempotent du bandeau et son masquage."""
+    from Anki_EDN_Installer import setup_assistant
+
+    state_store = {"stage": "start", "already_studied": False}
+    cfg_store = {"setup_assistant_completed": False}
+    monkeypatch.setattr(setup_assistant, "get_state", lambda: dict(state_store))
+    monkeypatch.setattr(setup_assistant, "set_state", lambda **kw: state_store.update(kw))
+    monkeypatch.setattr("Anki_EDN_Installer.shared_menu.get_config", lambda: dict(cfg_store))
+
+    # Step 1: missing addons
+    monkeypatch.setattr(setup_assistant, "detect_required_addons_status", lambda: {"missing": [1957538407]})
+    info1 = setup_assistant.get_incomplete_setup_info()
+    assert info1 is not None and info1["step"] == 1
+    html1 = setup_assistant.render_deck_browser_setup_banner("<div>stats</div>", info=info1)
+    assert setup_assistant.SETUP_BANNER_ELEMENT_ID in html1
+    assert "edn_resume_setup" in html1
+    assert "edn_dismiss_setup_banner" in html1
+    # Idempotence
+    assert setup_assistant.render_deck_browser_setup_banner(html1, info=info1) == html1
+
+    # Step 2: no deck yet
+    monkeypatch.setattr(setup_assistant, "detect_required_addons_status", lambda: {"missing": []})
+    monkeypatch.setattr(setup_assistant, "deck_card_count", lambda *a, **kw: 0)
+    info2 = setup_assistant.get_incomplete_setup_info()
+    assert info2 is not None and info2["step"] == 2
+
+    # Step 3: deck present, settings incomplete
+    monkeypatch.setattr(setup_assistant, "deck_card_count", lambda *a, **kw: 18000)
+    monkeypatch.setattr(setup_assistant, "detect_all_setup_statuses", lambda *a, **kw: {"preset": {"done": False}})
+    info3 = setup_assistant.get_incomplete_setup_info()
+    assert info3 is not None and info3["step"] == 3
+
+    # Dismiss hides banner
+    fake_mw = MagicMock()
+    monkeypatch.setattr(setup_assistant, "mw", fake_mw)
+    handled = setup_assistant.on_setup_banner_webview_message((False, None), "edn_dismiss_setup_banner", None)
+    assert handled == (True, None)
+    assert state_store.get("banner_dismissed") is True
+    assert setup_assistant.get_incomplete_setup_info() is None
+
+
+def test_mobile_prefs_js_excludes_symbol_tooltips(tmp_path, monkeypatch):
+    """Vérifie que _edn_prefs.js (mobile) n'embarque plus le lecteur d'abréviations."""
+    from Anki_EDN_Installer import card_styles
+
+    fake_mw = MagicMock()
+    fake_mw.col.media.dir.return_value = str(tmp_path)
+    monkeypatch.setattr(card_styles, "mw", fake_mw)
+
+    card_styles._write_prefs_to_media_folder({**card_styles.DEFAULT_PREFS, "showSymbolTooltips": True})
+    js_path = tmp_path / "_edn_prefs.js"
+    assert js_path.exists()
+    js_text = js_path.read_text(encoding="utf-8")
+    assert "_ednApplySymbolTooltips" not in js_text
+    assert "edn-sym-tip" not in js_text
+
+
+

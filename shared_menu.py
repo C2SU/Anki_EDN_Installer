@@ -305,9 +305,9 @@ def _ensure_standard_menu_actions(menu) -> None:
 
     action_map = {act.objectName(): act for act in menu.actions() if act.objectName()}
 
-    # 1. Rétablir les réglages du tuto...
+    # 1. Assistant d'installation & réglages du tuto...
     if "EDN_Tuto_Settings_Action" not in action_map:
-        tuto_action = QAction("Rétablir les réglages du tuto...", mw)
+        tuto_action = QAction("Assistant d'installation & réglages du tuto...", mw)
         tuto_action.setObjectName("EDN_Tuto_Settings_Action")
         tuto_action.setMenuRole(QAction.MenuRole.NoRole)
         tuto_action.triggered.connect(lambda: open_setup_assistant_dialog(mw))
@@ -403,6 +403,7 @@ def get_edn_menu():
 
         standard_labels = {
             "Paramètres EDN...",
+            "Assistant d'installation & réglages du tuto...",
             "Rétablir les réglages du tuto...",
             "Vérifier les nouveautés du paquet"
         }
