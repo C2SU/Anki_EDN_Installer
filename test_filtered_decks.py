@@ -2764,7 +2764,11 @@ def test_dialog_defaults_due_only_and_new_options(qapp, temp_anki_collection, mo
     assert "Recommandé" in dlg.status_combo.itemText(0)
     assert "Recommandé" not in dlg.status_combo.itemText(1)
     assert dlg.order_combo.findData("ease_desc") >= 0
-    assert hasattr(dlg, "sort_items_by_cards_cb")
+    assert hasattr(dlg, "item_sort_combo")
+    assert dlg.item_sort_combo.findData("number") >= 0
+    assert dlg.item_sort_combo.findData("cards_desc") >= 0
+    assert dlg.item_sort_combo.findData("ratio_unsuspended") >= 0
+    assert dlg.item_sort_combo.findData("ratio_total") >= 0
     assert hasattr(dlg, "ordered_notify_cb")
     assert hasattr(dlg, "ordered_ignore_subdecks_cb")
     assert dlg.ordered_ignore_subdecks_cb.isChecked() is True
@@ -3759,10 +3763,16 @@ def test_start_or_resume_ordered_session(temp_anki_collection, monkeypatch):
     initial_edn_count = col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", edn_did)
     _add_due_note(col, edn_did, "C100", "B", ["Cardiologie", "EDN::item-100-Insuffisance"])
 
+    states = []
+
+    def _move_to_state(st):
+        states.append(st)
+        fake_mw.state = st
+
     fake_mw = SimpleNamespace(
         col=col,
         state="deckBrowser",
-        moveToState=lambda st: None,
+        moveToState=_move_to_state,
         reset=lambda: None,
         overview=SimpleNamespace(refresh=lambda: None),
     )
@@ -3788,25 +3798,36 @@ def test_start_or_resume_ordered_session(temp_anki_collection, monkeypatch):
     try:
         cfg = dict(orig_cfg)
         cfg["sort_items_by_cards"] = False
+        cfg["ordered_mindmap_mode"] = "off"
         save_filtered_decks_settings(cfg)
 
-        # En Overview sur une matière -> démarre cette matière
+        # En Overview sur une matière -> démarre cette matière et passe en review
         fake_mw.state = "overview"
         col.decks.select(sp_did)
         assert mgr.start_or_resume_session(fake_mw) is True
         assert mgr.active is True
+        assert mgr.paused is False
         assert mgr.subject_short_name == "Cardiologie"
+        assert fake_mw.state == "review"
 
-        # Déjà active -> retourne True sans réinitialiser
+        # Déjà active en review -> met en pause et revient en overview (comme 's')
         assert mgr.start_or_resume_session(fake_mw) is True
-        assert mgr.active is True
-
-        # En pause -> reprend la session
-        mgr.pause_session(fdid)
+        assert mgr.active is False
         assert mgr.paused is True
+        assert mgr.paused_did == fdid
+        assert fake_mw.state == "overview"
+
+        # En pause sur overview -> reprend la session et retourne en review
         assert mgr.start_or_resume_session(fake_mw) is True
         assert mgr.active is True
         assert mgr.paused is False
+        assert fake_mw.state == "review"
+
+        # Déjà active hors review (ex: mindmap pré-item ouverte) -> reste active sans repasser en overview
+        fake_mw.state = "deckBrowser"
+        assert mgr.start_or_resume_session(fake_mw) is True
+        assert mgr.active is True
+        assert fake_mw.state == "deckBrowser"
     finally:
         save_filtered_decks_settings(orig_cfg)
 
@@ -3838,11 +3859,18 @@ def test_quick_actions_visibility_toggles():
     panel_browse = render_action_panel(2, 5, 1, resume_info=resume_info, visibility=only_browse)
     assert "edn_action:browse" in panel_browse
     assert "edn_action:unsuspend_a" not in panel_browse
+    assert "edn_action:smart_sort_deck" not in panel_browse
     assert "edn_action:resume_ordered_session" not in panel_browse
+
+    only_smart = {**all_off, "quick_actions_show_smart_sort": True}
+    panel_smart = render_action_panel(2, 5, 1, resume_info=resume_info, visibility=only_smart, count_deck_cards=4)
+    assert "edn_action:smart_sort_deck" in panel_smart
+    assert "edn_action:scaffold_learn_now" not in panel_smart
+    assert "(4)" in panel_smart
 
     only_sort = {**all_off, "quick_actions_show_sort_toggle": True}
     panel_root = render_root_action_panel(2, 3, 10, True, False, True, visibility=only_sort)
-    assert "edn_action:toggle_sort_items" in panel_root
+    assert "edn_action:set_sort_items:" in panel_root
     assert "edn_action:start_ordered_root" not in panel_root
     assert "edn_action:toggle_ordered_notify" not in panel_root
 
@@ -4141,3 +4169,821 @@ def test_deck_browser_only_shortcut_lifecycle(qapp, monkeypatch):
     # Retour au menu principal -> raccourci restauré
     shared_menu._sync_deck_browser_only_shortcuts("deckBrowser", "overview")
     assert act.shortcut().toString() == "Ctrl+Alt+U"
+
+
+def _create_four_tier_item_notes(col, edn_did, item_tag="EDN::item-145-Endocardite", specialty="Cardiologie"):
+    """Crée 4 notes couvrant les 4 paliers Scaffolding dans l'ordre inverse."""
+    notetype = col.models.by_name("Basic")
+    specs = [
+        ("Therap", "Traitement antibiotique de l'endocardite", [item_tag, specialty, "Traitement", "Rang_A"]),
+        ("Exam", "Echographie cardiaque ETT et hemocultures", [item_tag, specialty, "Imagerie", "Rang_A"]),
+        ("Def", "Signes cliniques d'endocardite infectieuse", [item_tag, specialty, "Signe", "Rang_A"]),
+        ("Sommaire", "Endocardite (sommaire)", [item_tag, specialty, "Syndrome", "Rang_A"]),
+    ]
+    cids = {}
+    for key, front, tags in specs:
+        n = col.new_note(notetype)
+        n.fields[0] = front
+        n.fields[1] = "Reponse"
+        n.tags = list(tags)
+        col.add_note(n, edn_did)
+        cids[key] = n.cards()[0].id
+    return cids
+
+
+def _get_queued_fronts(col, did):
+    col.decks.select(did)
+    qc = col.sched.get_queued_cards(fetch_limit=20)
+    return [col.get_card(e.card.id).note().fields[0] for e in qc.cards]
+
+
+def test_filtered_deck_smart_sort_order_and_fsrs_preservation(tmp_path):
+    """Vérifie le tri Scaffolding sur cartes dues et nouvelles (dont due=0) sans altérer odue/FSRS."""
+    import time
+    from Anki_EDN_Installer.filtered_decks import ORDER_SMART_SORT, resolve_filtered_order
+
+    col = Collection(str(tmp_path / "smart_sort.anki2"))
+    try:
+        col.set_config("fsrs", True)
+        col.crt = int(time.time()) - 100 * 86400
+        col.db.execute("UPDATE col SET crt = ?", col.crt)
+        edn_did = col.decks.add_normal_deck_with_name("Anki EDN").id
+
+        # 1. Cartes de révision dues (ordre d'échéance inverse du Scaffolding)
+        rev_cids = _create_four_tier_item_notes(col, edn_did, "EDN::item-145-Endocardite", "Cardiologie")
+        orig_dues = {"Therap": 95, "Exam": 96, "Def": 97, "Sommaire": 100}
+        for key, d_val in orig_dues.items():
+            c = col.get_card(rev_cids[key])
+            c.type = 2
+            c.queue = 2
+            c.due = d_val
+            c.ivl = 12
+            col.update_card(c)
+
+        assert resolve_filtered_order(ORDER_SMART_SORT, col=col) == 6
+        curriculum = analyze_edn_curriculum(col=col, threshold_pct=40.0)
+        res = generate_filtered_hierarchy(
+            selected_specialties=["Cardiologie"],
+            curriculum_data=curriculum,
+            options={
+                "root_name": ROOT_DECK_NAME,
+                "scope": "volet_matiere",
+                "card_filter": "due_only",
+                "order": ORDER_SMART_SORT,
+                "resched": True,
+                "rebuild": True,
+            },
+            col=col,
+        )
+        assert res["success"] is True
+        assert res["order_mode"] == ORDER_SMART_SORT
+        assert res["smart_sorted_cards"] == 4
+
+        fdid = get_edn_filtered_deck_ids(ROOT_DECK_NAME, col=col)[0]
+        assert _get_queued_fronts(col, fdid) == [
+            "Endocardite (sommaire)",
+            "Signes cliniques d'endocardite infectieuse",
+            "Echographie cardiaque ETT et hemocultures",
+            "Traitement antibiotique de l'endocardite",
+        ]
+
+        # Le vidage doit restaurer exactement les échéances FSRS d'origine
+        empty_all_edn_filtered_decks(ROOT_DECK_NAME, col=col)
+        for key, expected_due in orig_dues.items():
+            assert col.get_card(rev_cids[key]).due == expected_due
+
+        # 2. Nouvelles cartes dont la carte Sommaire est positionnée à due=0
+        new_cids = _create_four_tier_item_notes(col, edn_did, "EDN::item-152-Endocardite-new", "Cardiologie")
+        col.sched.reposition_new_cards(
+            [new_cids["Sommaire"], new_cids["Def"], new_cids["Exam"], new_cids["Therap"]],
+            0, 1, False, False,
+        )
+        assert col.get_card(new_cids["Sommaire"]).due == 0
+
+        curriculum_new = analyze_edn_curriculum(col=col, threshold_pct=40.0)
+        res_new = generate_filtered_hierarchy(
+            selected_specialties=["Cardiologie"],
+            curriculum_data=curriculum_new,
+            options={
+                "root_name": ROOT_DECK_NAME,
+                "scope": "volet_matiere",
+                "card_filter": "new_only",
+                "order": ORDER_SMART_SORT,
+                "resched": True,
+                "rebuild": True,
+            },
+            col=col,
+            selected_items={"Cardiologie": ["EDN::item-152-Endocardite-new"]},
+        )
+        assert res_new["success"] is True
+        new_fdid = col.decks.id_for_name(f"{ROOT_DECK_NAME}::Cardiologie::152 - Endocardite New")
+        assert _get_queued_fronts(col, new_fdid) == [
+            "Endocardite (sommaire)",
+            "Signes cliniques d'endocardite infectieuse",
+            "Echographie cardiaque ETT et hemocultures",
+            "Traitement antibiotique de l'endocardite",
+        ]
+
+        # La carte ex-due=0 doit être restaurée à due=1 (et jamais à -100000)
+        col.sched.empty_filtered_deck(new_fdid)
+        som_after = col.get_card(new_cids["Sommaire"])
+        assert som_after.due == 1
+        assert som_after.type == 0 and som_after.queue == 0
+    finally:
+        col.close()
+
+
+def test_filtered_deck_smart_sort_day0_review_safety(temp_anki_collection):
+    """Vérifie qu'au jour 0 (odue=0 sur cartes de révision), le tri intelligent ne corrompt pas due."""
+    from Anki_EDN_Installer.filtered_decks import apply_smart_sort_to_filtered_deck
+
+    col = temp_anki_collection
+    edn_did = col.decks.id("Anki EDN")
+    cids = _create_four_tier_item_notes(col, edn_did, "EDN::item-300-TestDay0", "Cardiologie")
+    for cid in cids.values():
+        c = col.get_card(cid)
+        c.type = 2
+        c.queue = 2
+        c.due = 0
+        c.ivl = 5
+        col.update_card(c)
+
+    fdid = col.decks.new_filtered(f"{ROOT_DECK_NAME}::Cardiologie::300 - TestDay0")
+    d = col.decks.get(fdid)
+    d["terms"] = [['deck:"Anki EDN" "tag:EDN::item-300-TestDay0*" is:due', 9999, 6]]
+    d["resched"] = True
+    col.decks.save(d)
+    col.sched.rebuild_filtered_deck(fdid)
+
+    sr = apply_smart_sort_to_filtered_deck(col, fdid)
+    assert sr["sorted_count"] == 0
+
+    col.sched.empty_filtered_deck(fdid)
+    for cid in cids.values():
+        assert col.get_card(cid).due == 0
+
+
+def test_rebuild_and_ordered_session_honor_smart_sort(tmp_path):
+    """Vérifie rebuild_all, prepare_ordered_subject_decks et unsuspend+rebuild avec ORDER_SMART_SORT."""
+    import json
+    import time
+    from Anki_EDN_Installer.filtered_decks import ORDER_SMART_SORT, prepare_ordered_subject_decks
+    from Anki_EDN_Installer.filtered_deck_actions import execute_unsuspend_and_rebuild_sync
+
+    col = Collection(str(tmp_path / "rebuild_smart.anki2"))
+    orig_cfg = load_filtered_decks_settings()
+    try:
+        col.set_config("fsrs", True)
+        col.crt = int(time.time()) - 100 * 86400
+        col.db.execute("UPDATE col SET crt = ?", col.crt)
+        edn_did = col.decks.add_normal_deck_with_name("Anki EDN").id
+
+        cids = _create_four_tier_item_notes(col, edn_did, "EDN::item-145-Endocardite", "Cardiologie")
+        for idx, key in enumerate(("Therap", "Exam", "Def", "Sommaire")):
+            c = col.get_card(cids[key])
+            c.type = 2
+            c.queue = 2
+            c.due = 95 + idx
+            c.ivl = 10 + idx
+            c.data = json.dumps({"d": float(idx + 1), "s": float(10 + idx * 5)})
+            col.update_card(c)
+
+        col.decks.add_normal_deck_with_name(ROOT_DECK_NAME)
+        col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Cardiologie")
+        fdid = col.decks.new_filtered(f"{ROOT_DECK_NAME}::Cardiologie::145 - Endocardite")
+        d = col.decks.get(fdid)
+        d["terms"] = [['deck:"Anki EDN" "tag:EDN::item-145-Endocardite*" is:due', 9999, 6]]
+        d["resched"] = True
+        col.decks.save(d)
+
+        # 1. rebuild_all_edn_filtered_decks avec order="smart_sort"
+        reb = rebuild_all_edn_filtered_decks(ROOT_DECK_NAME, col=col, order=ORDER_SMART_SORT)
+        assert reb["smart_sorted_cards"] == 4
+        expected_order = [
+            "Endocardite (sommaire)",
+            "Signes cliniques d'endocardite infectieuse",
+            "Echographie cardiaque ETT et hemocultures",
+            "Traitement antibiotique de l'endocardite",
+        ]
+        assert _get_queued_fronts(col, fdid) == expected_order
+
+        # 2. prepare_ordered_subject_decks avec order_mode="smart_sort" conserve 6 et l'ordre Scaffolding
+        updated_smart = prepare_ordered_subject_decks(col, [fdid], order_mode=ORDER_SMART_SORT)
+        assert updated_smart == 1
+        assert col.decks.get(fdid)["terms"][0][2] == 6
+        assert _get_queued_fronts(col, fdid) == expected_order
+
+        # 3. execute_unsuspend_and_rebuild_sync réapplique le tri quand settings["order"] == "smart_sort"
+        col.sched.suspend_cards([cids["Sommaire"]])
+        cfg = dict(orig_cfg)
+        cfg["order"] = ORDER_SMART_SORT
+        save_filtered_decks_settings(cfg)
+        execute_unsuspend_and_rebuild_sync(col, fdid, [cids["Sommaire"]])
+        assert _get_queued_fronts(col, fdid) == expected_order
+
+        # 4. prepare_ordered_subject_decks avec order_mode="inherit" bascule toujours vers ease_desc (9)
+        prepare_ordered_subject_decks(col, [fdid], order_mode="inherit")
+        assert col.decks.get(fdid)["terms"][0][2] == 9
+    finally:
+        save_filtered_decks_settings(orig_cfg)
+        col.close()
+
+
+def test_smart_sort_dialog_overview_toggle_and_gear_menu(qapp, tmp_path, monkeypatch):
+    """Vérifie l'UI du dialogue, les boutons Overview, la bascule rapide et le menu roue de réglage."""
+    import time
+    from types import SimpleNamespace
+    from Anki_EDN_Installer.filtered_decks import ORDER_SMART_SORT
+    from Anki_EDN_Installer.filtered_decks_dialog import FilteredDecksDialog
+    from Anki_EDN_Installer import filtered_deck_actions as fda
+
+    col = Collection(str(tmp_path / "ui_smart.anki2"))
+    orig_cfg = load_filtered_decks_settings()
+    try:
+        # 1. Dialogue Générateur : présence de l'option, légende et préservation des clés
+        seeded = dict(orig_cfg)
+        seeded["order"] = ORDER_SMART_SORT
+        seeded["quick_actions_show_smart_sort"] = False
+        seeded["auto_sync"] = True
+        save_filtered_decks_settings(seeded)
+
+        dlg = FilteredDecksDialog()
+        assert dlg.order_combo.findData(ORDER_SMART_SORT) >= 0
+        assert dlg.order_combo.currentData() == ORDER_SMART_SORT
+        assert not dlg.smart_sort_hint_label.isHidden()
+
+        collected_smart = dlg.collect_current_settings()
+        assert collected_smart["order"] == ORDER_SMART_SORT
+        assert collected_smart["quick_actions_show_smart_sort"] is False
+        assert collected_smart["auto_sync"] is True
+
+        inherit_idx = dlg.order_combo.findData("inherit")
+        dlg.order_combo.setCurrentIndex(inherit_idx)
+        assert dlg.smart_sort_hint_label.isHidden()
+        dlg.close()
+
+        # 2. Panneaux HTML Overview
+        # Juste après dlg.close(), quick_actions_show_smart_sort=False doit rester préservé
+        hidden_leaf_html = fda.render_action_panel(0, 0, 0, count_deck_cards=4)
+        assert "edn_action:smart_sort_deck" not in hidden_leaf_html
+
+        leaf_html = fda.render_action_panel(
+            0, 0, 0, count_deck_cards=4, visibility={"quick_actions_show_smart_sort": True}
+        )
+        assert "edn_action:smart_sort_deck" in leaf_html
+        assert 'Tri intelligent <span class="edn-badge">(4)</span>' in leaf_html
+        empty_leaf_html = fda.render_action_panel(
+            0, 0, 0, count_deck_cards=0, visibility={"quick_actions_show_smart_sort": True}
+        )
+        assert 'onclick="pycmd(\'edn_action:smart_sort_deck\')" disabled="disabled"' in empty_leaf_html
+
+        subj_html = fda.render_subject_action_panel(2, 8, True, False, use_smart_sort=True)
+        assert "tri intelligent" in subj_html
+        assert "edn_action:toggle_smart_sort_order" in subj_html
+        assert 'checked="checked"' in subj_html
+
+        root_html = fda.render_root_action_panel(2, 3, 12, True, False, True, use_smart_sort=True)
+        assert "tri intelligent" in root_html
+        assert "edn_action:toggle_smart_sort_order" in root_html
+
+        # 3. Bascule rapide toggle_smart_sort_order (y compris restauration de 0)
+        fake_mw = SimpleNamespace(
+            col=col,
+            state="overview",
+            overview=SimpleNamespace(refresh=lambda: None),
+            reset=lambda: None,
+        )
+        monkeypatch.setattr(fda, "mw", fake_mw)
+        monkeypatch.setattr(fda, "tooltip", lambda *a, **k: None)
+
+        cfg_zero = dict(orig_cfg)
+        cfg_zero["order"] = 0
+        save_filtered_decks_settings(cfg_zero)
+        fda.handle_overview_action(None, "toggle_smart_sort_order")
+        assert load_filtered_decks_settings()["order"] == ORDER_SMART_SORT
+        assert load_filtered_decks_settings()["previous_non_smart_order"] == 0
+        fda.handle_overview_action(None, "toggle_smart_sort_order")
+        assert load_filtered_decks_settings()["order"] == 0
+
+        # 4. Exécution sur place sans Learn Now + menu roue de réglage feuille
+        col.set_config("fsrs", True)
+        col.crt = int(time.time()) - 100 * 86400
+        col.db.execute("UPDATE col SET crt = ?", col.crt)
+        edn_did = col.decks.add_normal_deck_with_name("Anki EDN").id
+        cids = _create_four_tier_item_notes(col, edn_did, "EDN::item-145-Endocardite", "Cardiologie")
+        for idx, key in enumerate(("Therap", "Exam", "Def", "Sommaire")):
+            c = col.get_card(cids[key])
+            c.type = 2
+            c.queue = 2
+            c.due = 95 + idx
+            c.ivl = 10 + idx
+            col.update_card(c)
+
+        col.decks.add_normal_deck_with_name(ROOT_DECK_NAME)
+        col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Cardiologie")
+        fdid = col.decks.new_filtered(f"{ROOT_DECK_NAME}::Cardiologie::145 - Endocardite")
+        d = col.decks.get(fdid)
+        d["terms"] = [['deck:"Anki EDN" "tag:EDN::item-145-Endocardite*" is:due', 9999, 6]]
+        d["resched"] = True
+        col.decks.save(d)
+        col.sched.rebuild_filtered_deck(fdid)
+
+        sr = fda.execute_smart_sort_deck_sync(col, fdid)
+        assert sr["sorted_count"] == 4
+        for cid in cids.values():
+            c = col.get_card(cid)
+            assert c.type == 2 and c.queue == 2
+        assert _get_queued_fronts(col, fdid) == [
+            "Endocardite (sommaire)",
+            "Signes cliniques d'endocardite infectieuse",
+            "Echographie cardiaque ETT et hemocultures",
+            "Traitement antibiotique de l'endocardite",
+        ]
+
+        class _Sig:
+            def connect(self, fn):
+                pass
+
+        class _Act:
+            def __init__(self, text):
+                self.text = text
+                self.triggered = _Sig()
+
+            def setEnabled(self, _val):
+                pass
+
+        class _Menu:
+            def __init__(self):
+                self.actions = []
+                self.submenus = {}
+
+            def addMenu(self, title):
+                sub = _Menu()
+                self.submenus[title] = sub
+                return sub
+
+            def addSeparator(self):
+                self.actions.append("---SEP---")
+
+            def addAction(self, text):
+                act = _Act(text)
+                self.actions.append(act)
+                return act
+
+        menu = _Menu()
+        fda.on_deck_browser_will_show_options_menu(menu, fdid)
+        labels = [a.text for a in menu.submenus["Anki EDN"].actions if a != "---SEP---"]
+        assert "Tri intelligent (4)" in labels
+    finally:
+        save_filtered_decks_settings(orig_cfg)
+        col.close()
+
+
+def test_filtered_deck_actions_collection_op_returns_changes(tmp_path, monkeypatch):
+    """Vérifie que les CollectionOp de filtered_deck_actions retournent un objet avec .changes (OpChanges)."""
+    from types import SimpleNamespace
+    import aqt.operations
+    from anki.collection import OpChanges
+    from Anki_EDN_Installer.filtered_decks import ORDER_SMART_SORT
+    from Anki_EDN_Installer import filtered_deck_actions as fda
+
+    col = Collection(str(tmp_path / "op_changes.anki2"))
+    orig_cfg = load_filtered_decks_settings()
+    try:
+        seeded = dict(orig_cfg)
+        seeded["order"] = ORDER_SMART_SORT
+        save_filtered_decks_settings(seeded)
+
+        edn_did = col.decks.add_normal_deck_with_name("Anki EDN").id
+        cids = _create_four_tier_item_notes(col, edn_did, "EDN::item-145-Endocardite", "Cardiologie")
+        col.decks.add_normal_deck_with_name(ROOT_DECK_NAME)
+        col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Cardiologie")
+        fdid = col.decks.new_filtered(f"{ROOT_DECK_NAME}::Cardiologie::145 - Endocardite")
+        d = col.decks.get(fdid)
+        d["terms"] = [['deck:"Anki EDN" "tag:EDN::item-145-Endocardite*"', 9999, 6]]
+        d["resched"] = True
+        col.decks.save(d)
+        col.decks.set_current(fdid)
+        col.sched.rebuild_filtered_deck(fdid)
+
+        tooltips = []
+        refreshes = []
+        fake_mw = SimpleNamespace(
+            col=col,
+            state="overview",
+            overview=SimpleNamespace(refresh=lambda: refreshes.append(True)),
+            reset=lambda: refreshes.append("reset"),
+            update_undo_actions=lambda: None,
+        )
+        monkeypatch.setattr(fda, "mw", fake_mw)
+        monkeypatch.setattr(fda, "tooltip", lambda msg, *a, **k: tooltips.append(msg))
+
+        executed_ops = []
+
+        class _SyncCollectionOp:
+            def __init__(self, parent=None, op=None):
+                self._parent = parent
+                self._op = op
+                self._success = None
+
+            def success(self, fn):
+                self._success = fn
+                return self
+
+            def run_in_background(self, initiator=None):
+                result = self._op(col)
+                executed_ops.append(result)
+                # Simule le contrat exact d'Anki on_op_finished: result.changes doit être un OpChanges
+                assert hasattr(result, "changes")
+                assert isinstance(result.changes, OpChanges)
+                col.op_made_changes(result.changes)
+                if self._success:
+                    self._success(result)
+
+        monkeypatch.setattr(aqt.operations, "CollectionOp", _SyncCollectionOp)
+
+        # 1. smart_sort_deck_gui
+        fda.smart_sort_deck_gui(fake_mw, fdid)
+        # 2. scaffold_and_learn_now_gui
+        fda.scaffold_and_learn_now_gui(fake_mw, fdid, list(cids.values()))
+        # 3. wrapped_rebuild via setup_overview_rebuild_wrapper
+        monkeypatch.setattr(fda, "_REBUILD_WRAPPED", False)
+        orig_rebuild = fda.Overview.rebuild_current_filtered_deck
+        try:
+            fda.setup_overview_rebuild_wrapper()
+            dummy_overview = SimpleNamespace(mw=fake_mw)
+            fda.Overview.rebuild_current_filtered_deck(dummy_overview)
+        finally:
+            fda.Overview.rebuild_current_filtered_deck = orig_rebuild
+            fda._REBUILD_WRAPPED = False
+
+        assert len(executed_ops) == 3
+        assert len(refreshes) == 3
+        assert any("carte(s) triée(s)" in t for t in tooltips)
+        assert any("Learn Now" in t for t in tooltips)
+    finally:
+        save_filtered_decks_settings(orig_cfg)
+        col.close()
+
+
+def test_resolve_item_sort_mode_compatibility():
+    """Vérifie la résolution du mode de tri des items et la rétrocompatibilité avec sort_items_by_cards."""
+    from Anki_EDN_Installer.filtered_decks import (
+        ITEM_SORT_NUMBER,
+        ITEM_SORT_CARDS_DESC,
+        ITEM_SORT_RATIO_UNSUSPENDED,
+        ITEM_SORT_RATIO_TOTAL,
+        resolve_item_sort_mode,
+    )
+
+    assert resolve_item_sort_mode(sort_mode=ITEM_SORT_RATIO_UNSUSPENDED) == ITEM_SORT_RATIO_UNSUSPENDED
+    assert resolve_item_sort_mode(sort_by_cards=True) == ITEM_SORT_CARDS_DESC
+    assert resolve_item_sort_mode(sort_by_cards=False) == ITEM_SORT_NUMBER
+    assert resolve_item_sort_mode({"sort_items_by_cards": True}) == ITEM_SORT_CARDS_DESC
+    assert resolve_item_sort_mode({"sort_items_by_cards": False}) == ITEM_SORT_NUMBER
+    assert resolve_item_sort_mode({
+        "item_sort_mode": ITEM_SORT_RATIO_TOTAL,
+        "sort_items_by_cards": True,
+    }) == ITEM_SORT_RATIO_TOTAL
+    assert resolve_item_sort_mode({
+        "item_sort_mode": ITEM_SORT_NUMBER,
+        "sort_items_by_cards": True,
+    }) == ITEM_SORT_CARDS_DESC
+    assert resolve_item_sort_mode({
+        "item_sort_mode": ITEM_SORT_RATIO_UNSUSPENDED,
+        "sort_items_by_cards": False,
+    }) == ITEM_SORT_NUMBER
+
+
+def _build_ratio_test_collection(tmp_path):
+    """
+    Construit une collection avec 3 items aux profils de retard contrastés :
+    - Item 101 (gros item, peu en retard) : 20 cartes totales, 20 désuspendues, 8 dues (40% désusp, 40% total)
+    - Item 102 (petit item, très en retard) : 6 cartes totales, 6 désuspendues, 5 dues (83.3% désusp, 83.3% total)
+    - Item 103 (item partiellement débloqué) : 20 cartes totales, 4 désuspendues, 4 dues (100% désusp, 20% total)
+    """
+    from anki.collection import Collection
+
+    col_path = tmp_path / "ratio_test.anki2"
+    col = Collection(str(col_path))
+    edn_did = col.decks.add_normal_deck_with_name("Anki EDN").id
+    m = col.models.by_name("Basic")
+
+    def _add_item_cards(item_tag, spec, total, unsuspended, due_cnt, subtag=None):
+        cids = []
+        for i in range(total):
+            n = col.new_note(m)
+            n.fields[0] = f"{item_tag} {subtag or ''} Q{i}"
+            n.fields[1] = f"R{i}"
+            tags = [f"{item_tag}::{subtag}" if subtag else item_tag, spec, "Rang_A"]
+            n.tags = tags
+            col.add_note(n, edn_did)
+            c = n.cards()[0]
+            if i >= unsuspended:
+                c.queue = -1
+            elif i < due_cnt:
+                c.type = 2
+                c.queue = 2
+                c.due = col.sched.today
+                c.ivl = 5
+            else:
+                c.type = 2
+                c.queue = 2
+                c.due = col.sched.today + 30
+                c.ivl = 30
+            col.update_card(c)
+            cids.append(c.id)
+        return cids
+
+    _add_item_cards("EDN::item-101-Gros", "Cardiologie", total=20, unsuspended=20, due_cnt=8)
+    _add_item_cards("EDN::item-102-Petit", "Cardiologie", total=6, unsuspended=6, due_cnt=5)
+    _add_item_cards("EDN::item-103-Partiel", "Pneumologie", total=20, unsuspended=4, due_cnt=4)
+    # Item 104 avec sous-parties : Généralités (6 cartes, 0 due) + Clinique (4 cartes, 4 dues)
+    # Ratio total item 104 = 4 / (6 + 4) = 40%, ratio désusp = 4 / 10 = 40%
+    _add_item_cards("EDN::item-104-Sous", "Cardiologie", total=6, unsuspended=6, due_cnt=0)
+    _add_item_cards("EDN::item-104-Sous", "Cardiologie", total=4, unsuspended=4, due_cnt=4, subtag="Clinique")
+
+    col.decks.add_normal_deck_with_name(ROOT_DECK_NAME)
+    col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Cardiologie")
+    col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Pneumologie")
+
+    created_dids = {}
+    specs = [
+        ("Cardiologie", "101 - Gros", 'deck:"Anki EDN" "tag:EDN::item-101-Gros*" tag:Cardiologie* is:due'),
+        ("Cardiologie", "102 - Petit", 'deck:"Anki EDN" "tag:EDN::item-102-Petit*" tag:Cardiologie* is:due'),
+        ("Pneumologie", "103 - Partiel", 'deck:"Anki EDN" "tag:EDN::item-103-Partiel*" tag:Pneumologie* is:due'),
+        ("Cardiologie", "104 - Sous::Généralités", 'deck:"Anki EDN" "tag:EDN::item-104-Sous" -tag:EDN::item-104-Sous::* tag:Cardiologie* is:due'),
+        ("Cardiologie", "104 - Sous::Clinique", 'deck:"Anki EDN" "tag:EDN::item-104-Sous::Clinique*" tag:Cardiologie* is:due'),
+    ]
+    for sp, lbl, q in specs:
+        fdid = col.decks.new_filtered(f"{ROOT_DECK_NAME}::{sp}::{lbl}")
+        d = col.decks.get(fdid)
+        d["terms"] = [[q, 9999, 6]]
+        d["resched"] = True
+        col.decks.save(d)
+        col.sched.rebuild_filtered_deck(fdid)
+        created_dids[lbl] = fdid
+
+    return col, created_dids
+
+
+def test_ordered_item_sort_ratios_and_subitems(tmp_path):
+    """
+    Vérifie le classement des items selon les 4 modes (numéro, cartes dues,
+    part due / désuspendues, part due / total), y compris le dénominateur complet
+    lorsqu'un item a des sous-parties dont Généralités à 0 carte due.
+    """
+    from Anki_EDN_Installer.filtered_decks import (
+        ITEM_SORT_NUMBER,
+        ITEM_SORT_CARDS_DESC,
+        ITEM_SORT_RATIO_UNSUSPENDED,
+        ITEM_SORT_RATIO_TOTAL,
+        get_subject_ordered_leaf_decks,
+        get_root_ordered_leaf_decks,
+    )
+
+    col, _ = _build_ratio_test_collection(tmp_path)
+    try:
+        # 1. Racine (toutes matières confondues)
+        by_num = get_root_ordered_leaf_decks(col, ROOT_DECK_NAME, sort_mode=ITEM_SORT_NUMBER)
+        assert [e["item_label"] for e in by_num] == [
+            "101 - Gros", "102 - Petit", "103 - Partiel", "104 - Sous"
+        ]
+
+        by_cards = get_root_ordered_leaf_decks(col, ROOT_DECK_NAME, sort_mode=ITEM_SORT_CARDS_DESC)
+        assert [e["item_label"] for e in by_cards] == [
+            "101 - Gros", "102 - Petit", "103 - Partiel", "104 - Sous"
+        ]
+
+        by_unsusp = get_root_ordered_leaf_decks(col, ROOT_DECK_NAME, sort_mode=ITEM_SORT_RATIO_UNSUSPENDED)
+        # Scores lissés (k=5) : 102: 5/11=0.455, 103: 4/9=0.444, 101: 8/25=0.320, 104: 4/15=0.267
+        assert [e["item_label"] for e in by_unsusp] == [
+            "102 - Petit", "103 - Partiel", "101 - Gros", "104 - Sous"
+        ]
+        assert by_unsusp[-1]["item_pool_total"] == 10
+
+        by_total = get_root_ordered_leaf_decks(col, ROOT_DECK_NAME, sort_mode=ITEM_SORT_RATIO_TOTAL)
+        # Scores lissés (k=5) : 102: 5/11=0.455, 101: 8/25=0.320, 104: 4/15=0.267, 103: 4/25=0.160
+        assert [e["item_label"] for e in by_total] == [
+            "102 - Petit", "101 - Gros", "104 - Sous", "103 - Partiel"
+        ]
+
+        # 2. Matière Cardiologie
+        cardio_total = get_subject_ordered_leaf_decks(
+            col, f"{ROOT_DECK_NAME}::Cardiologie", sort_mode=ITEM_SORT_RATIO_TOTAL
+        )
+        assert [e["item_label"] for e in cardio_total] == ["102 - Petit", "101 - Gros", "104 - Sous"]
+
+        # 3. Racine regroupée par matière (ignore_subdecks=False)
+        # En ratio_unsuspended : Pneumologie (4/(4+5)=0.444) passe devant Cardiologie (17/(36+5)=0.415)
+        grouped_unsusp = get_root_ordered_leaf_decks(
+            col, ROOT_DECK_NAME, ignore_subdecks=False, sort_mode=ITEM_SORT_RATIO_UNSUSPENDED
+        )
+        assert grouped_unsusp[0]["subject_short"] == "Pneumologie"
+    finally:
+        col.close()
+
+
+def test_deck_browser_ratio_sorting_and_actions(tmp_path, monkeypatch):
+    """Vérifie compute_deck_tree_ratio_map, get_sorted_deck_node_children et set_sort_items."""
+    from types import SimpleNamespace
+    import Anki_EDN_Installer.filtered_deck_actions as fda
+    from Anki_EDN_Installer.filtered_decks import (
+        ITEM_SORT_RATIO_UNSUSPENDED,
+        ITEM_SORT_RATIO_TOTAL,
+        load_filtered_decks_settings,
+        save_filtered_decks_settings,
+    )
+
+    col, dids = _build_ratio_test_collection(tmp_path)
+    orig_cfg = load_filtered_decks_settings()
+    try:
+        n101 = SimpleNamespace(deck_id=dids["101 - Gros"], name="101 - Gros", new_count=0, learn_count=0, review_count=8, children=[], level=3)
+        n102 = SimpleNamespace(deck_id=dids["102 - Petit"], name="102 - Petit", new_count=0, learn_count=0, review_count=5, children=[], level=3)
+        n103 = SimpleNamespace(deck_id=dids["103 - Partiel"], name="103 - Partiel", new_count=0, learn_count=0, review_count=4, children=[], level=3)
+        n104_gen = SimpleNamespace(deck_id=dids["104 - Sous::Généralités"], name="Généralités", new_count=0, learn_count=0, review_count=0, children=[], level=4)
+        n104_cli = SimpleNamespace(deck_id=dids["104 - Sous::Clinique"], name="Clinique", new_count=0, learn_count=0, review_count=4, children=[], level=4)
+        n104 = SimpleNamespace(deck_id=999001, name="104 - Sous", new_count=0, learn_count=0, review_count=4, children=[n104_gen, n104_cli], level=3)
+
+        cardio_node = SimpleNamespace(deck_id=999002, name="Cardiologie", new_count=0, learn_count=0, review_count=17, children=[n101, n102, n104], level=2)
+        pneumo_node = SimpleNamespace(deck_id=999003, name="Pneumologie", new_count=0, learn_count=0, review_count=4, children=[n103], level=2)
+        root_node = SimpleNamespace(deck_id=999004, name=ROOT_DECK_NAME, new_count=0, learn_count=0, review_count=21, children=[cardio_node, pneumo_node], level=1)
+
+        rmap_unsusp = fda.compute_deck_tree_ratio_map(col, root_node, ITEM_SORT_RATIO_UNSUSPENDED)
+        sorted_subj = fda.get_sorted_deck_node_children(
+            root_node, is_under_edn_root=True, sort_mode=ITEM_SORT_RATIO_UNSUSPENDED, ratio_map=rmap_unsusp
+        )
+        assert [s.name for s in sorted_subj] == ["Pneumologie", "Cardiologie"]
+
+        sorted_cardio = fda.get_sorted_deck_node_children(
+            cardio_node, is_under_edn_root=True, sort_mode=ITEM_SORT_RATIO_UNSUSPENDED, ratio_map=rmap_unsusp
+        )
+        assert [c.name for c in sorted_cardio] == ["102 - Petit", "101 - Gros", "104 - Sous"]
+
+        rmap_total = fda.compute_deck_tree_ratio_map(col, root_node, ITEM_SORT_RATIO_TOTAL)
+        assert round(rmap_total[n104.deck_id], 2) == 0.27
+
+        # Test handle_overview_action('set_sort_items:...') et ('toggle_sort_items')
+        tooltips = []
+        refreshes = []
+        fake_mw = SimpleNamespace(
+            col=col,
+            state="overview",
+            overview=SimpleNamespace(refresh=lambda: refreshes.append("overview")),
+            reset=lambda: refreshes.append("reset"),
+        )
+        monkeypatch.setattr(fda, "mw", fake_mw)
+        monkeypatch.setattr(fda, "tooltip", lambda msg, *a, **k: tooltips.append(msg))
+
+        fda.handle_overview_action(None, f"set_sort_items:{ITEM_SORT_RATIO_UNSUSPENDED}")
+        cfg_after = load_filtered_decks_settings()
+        assert cfg_after["item_sort_mode"] == ITEM_SORT_RATIO_UNSUSPENDED
+        assert cfg_after["sort_items_by_cards"] is True
+
+        fda.handle_overview_action(None, "toggle_sort_items")
+        cfg_cycled = load_filtered_decks_settings()
+        assert cfg_cycled["item_sort_mode"] == ITEM_SORT_RATIO_TOTAL
+        assert len(refreshes) == 2
+        assert len(tooltips) == 2
+    finally:
+        save_filtered_decks_settings(orig_cfg)
+        col.close()
+
+
+def test_ordered_session_uses_ratio_sort_mode(tmp_path, monkeypatch):
+    """Vérifie qu'OrderedSubjectSessionManager.start_session utilise item_sort_mode."""
+    from types import SimpleNamespace
+    import Anki_EDN_Installer.ordered_subject_session as oss
+    from Anki_EDN_Installer.filtered_decks import (
+        ITEM_SORT_RATIO_UNSUSPENDED,
+        load_filtered_decks_settings,
+        save_filtered_decks_settings,
+    )
+
+    col, _ = _build_ratio_test_collection(tmp_path)
+    orig_cfg = load_filtered_decks_settings()
+    try:
+        cfg = dict(orig_cfg)
+        cfg["item_sort_mode"] = ITEM_SORT_RATIO_UNSUSPENDED
+        cfg["sort_items_by_cards"] = True
+        cfg["ordered_ignore_subdecks"] = True
+        save_filtered_decks_settings(cfg)
+
+        states = []
+        fake_mw = SimpleNamespace(col=col, moveToState=lambda st: states.append(st))
+        monkeypatch.setattr(oss, "mw", fake_mw)
+
+        mgr = oss.OrderedSubjectSessionManager()
+        monkeypatch.setattr(mgr, "_show_banner", lambda *a, **k: None)
+
+        root_did = col.decks.id_for_name(ROOT_DECK_NAME)
+        assert mgr.start_session(fake_mw, root_did, notify_on_change=False) is True
+        assert mgr.leaf_decks[0]["item_label"] == "102 - Petit"
+    finally:
+        save_filtered_decks_settings(orig_cfg)
+        col.close()
+
+
+def test_ratio_sort_does_not_prioritize_tiny_one_card_items(tmp_path):
+    """
+    Vérifie qu'un micro-item à 1/1 carte due (100% brut) ou 2/3 (66.7% brut)
+    ne passe pas devant un gros item fortement en retard (20/24 = 83.3%) grâce au lissage.
+    """
+    from types import SimpleNamespace
+    from anki.collection import Collection
+    import Anki_EDN_Installer.filtered_deck_actions as fda
+    from Anki_EDN_Installer.filtered_decks import (
+        ITEM_SORT_RATIO_UNSUSPENDED,
+        compute_weighted_due_ratio,
+        get_root_ordered_leaf_decks,
+    )
+
+    col_path = tmp_path / "tiny_ratio_test.anki2"
+    col = Collection(str(col_path))
+    try:
+        edn_did = col.decks.add_normal_deck_with_name("Anki EDN").id
+        m = col.models.by_name("Basic")
+
+        def _add_item(item_tag, spec, total, unsuspended, due_cnt):
+            for i in range(total):
+                n = col.new_note(m)
+                n.fields[0] = f"{item_tag} Q{i}"
+                n.fields[1] = f"R{i}"
+                n.tags = [item_tag, spec, "Rang_A"]
+                col.add_note(n, edn_did)
+                c = n.cards()[0]
+                if i >= unsuspended:
+                    c.queue = -1
+                elif i < due_cnt:
+                    c.type = 2
+                    c.queue = 2
+                    c.due = col.sched.today
+                    c.ivl = 5
+                else:
+                    c.type = 2
+                    c.queue = 2
+                    c.due = col.sched.today + 30
+                    c.ivl = 30
+                col.update_card(c)
+
+        _add_item("EDN::item-029-Micro", "Gynécologie", total=20, unsuspended=1, due_cnt=1)
+        _add_item("EDN::item-124-Petit", "Urologie", total=30, unsuspended=3, due_cnt=2)
+        _add_item("EDN::item-268-Charge", "Néphrologie", total=28, unsuspended=24, due_cnt=20)
+
+        col.decks.add_normal_deck_with_name(ROOT_DECK_NAME)
+        col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Gynécologie")
+        col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Urologie")
+        col.decks.add_normal_deck_with_name(f"{ROOT_DECK_NAME}::Néphrologie")
+
+        dids = {}
+        for sp, lbl, tag in [
+            ("Gynécologie", "029 - Micro", "EDN::item-029-Micro*"),
+            ("Urologie", "124 - Petit", "EDN::item-124-Petit*"),
+            ("Néphrologie", "268 - Charge", "EDN::item-268-Charge*"),
+        ]:
+            fdid = col.decks.new_filtered(f"{ROOT_DECK_NAME}::{sp}::{lbl}")
+            d = col.decks.get(fdid)
+            d["terms"] = [[f'deck:"Anki EDN" "tag:{tag}" is:due', 9999, 6]]
+            d["resched"] = True
+            col.decks.save(d)
+            col.sched.rebuild_filtered_deck(fdid)
+            dids[lbl] = fdid
+
+        leaves = get_root_ordered_leaf_decks(col, ROOT_DECK_NAME, sort_mode=ITEM_SORT_RATIO_UNSUSPENDED)
+        assert [e["item_label"] for e in leaves] == [
+            "268 - Charge",
+            "124 - Petit",
+            "029 - Micro",
+        ]
+
+        # item_due_ratio reste le ratio brut pour l'information exacte, item_sort_score porte le score lissé
+        by_lbl = {e["item_label"]: e for e in leaves}
+        assert round(by_lbl["029 - Micro"]["item_due_ratio"], 3) == 1.000
+        assert round(by_lbl["029 - Micro"]["item_sort_score"], 4) == round(compute_weighted_due_ratio(1, 1), 4)
+        assert round(by_lbl["268 - Charge"]["item_due_ratio"], 4) == round(20 / 24, 4)
+        assert round(by_lbl["268 - Charge"]["item_sort_score"], 4) == round(compute_weighted_due_ratio(20, 24), 4)
+
+        # Vérifier la cohérence avec compute_deck_tree_ratio_map pour le DeckBrowser
+        n029 = SimpleNamespace(deck_id=dids["029 - Micro"], name="029 - Micro", new_count=0, learn_count=0, review_count=1, children=[], level=3)
+        n124 = SimpleNamespace(deck_id=dids["124 - Petit"], name="124 - Petit", new_count=0, learn_count=0, review_count=2, children=[], level=3)
+        n268 = SimpleNamespace(deck_id=dids["268 - Charge"], name="268 - Charge", new_count=0, learn_count=0, review_count=20, children=[], level=3)
+        root_node = SimpleNamespace(
+            deck_id=999000,
+            name=ROOT_DECK_NAME,
+            new_count=0,
+            learn_count=0,
+            review_count=23,
+            children=[
+                SimpleNamespace(deck_id=999001, name="Gynécologie", new_count=0, learn_count=0, review_count=1, children=[n029], level=2),
+                SimpleNamespace(deck_id=999002, name="Urologie", new_count=0, learn_count=0, review_count=2, children=[n124], level=2),
+                SimpleNamespace(deck_id=999003, name="Néphrologie", new_count=0, learn_count=0, review_count=20, children=[n268], level=2),
+            ],
+            level=1,
+        )
+        rmap = fda.compute_deck_tree_ratio_map(col, root_node, ITEM_SORT_RATIO_UNSUSPENDED)
+        sorted_subj = fda.get_sorted_deck_node_children(
+            root_node, is_under_edn_root=True, sort_mode=ITEM_SORT_RATIO_UNSUSPENDED, ratio_map=rmap
+        )
+        assert [s.name for s in sorted_subj] == ["Néphrologie", "Urologie", "Gynécologie"]
+    finally:
+        col.close()

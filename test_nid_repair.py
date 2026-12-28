@@ -138,7 +138,66 @@ def test_ankicollab_deck_hook_triggers_repair(temp_col, monkeypatch):
         mock_migrate.assert_called_once()
         kwargs = mock_migrate.call_args[1]
         assert kwargs.get("auto") is True
+        assert kwargs.get("silent") is False
         assert kwargs.get("trigger_sync") is True
+
+
+def test_ankicollab_deck_hook_forwards_silent_and_extra_kwargs(temp_col):
+    """Vérifie que l'intercepteur relaie silent et les kwargs supplémentaires sans TypeError."""
+    fake_mod = types.ModuleType("1957538407.import_manager")
+    forwarded = {}
+
+    def fake_on_deck_installed(
+        install_result,
+        deck,
+        subscription,
+        input_hash=None,
+        update_timestamp_after=False,
+        silent=False,
+        **extra,
+    ):
+        forwarded["args"] = (install_result, deck, subscription)
+        forwarded["kwargs"] = {
+            "input_hash": input_hash,
+            "update_timestamp_after": update_timestamp_after,
+            "silent": silent,
+            **extra,
+        }
+        return "Anki EDN"
+
+    fake_mod._on_deck_installed = fake_on_deck_installed
+    sys.modules["1957538407.import_manager"] = fake_mod
+
+    install_ankicollab_deck_hook()
+
+    mock_deck = MagicMock()
+    mock_deck.anki_dict = {"name": "Anki EDN"}
+    mock_sub = {"deck_hash": "abc123hash"}
+
+    with patch("Anki_EDN_Installer.nid_repair.migrate_nids") as mock_migrate:
+        res = fake_mod._on_deck_installed(
+            "res_obj",
+            mock_deck,
+            mock_sub,
+            "hash_in",
+            True,
+            silent=True,
+            extra_kw="val",
+        )
+
+        assert res == "Anki EDN"
+        assert forwarded["args"] == ("res_obj", mock_deck, mock_sub)
+        assert forwarded["kwargs"] == {
+            "input_hash": "hash_in",
+            "update_timestamp_after": True,
+            "silent": True,
+            "extra_kw": "val",
+        }
+        mock_migrate.assert_called_once()
+        migrate_kwargs = mock_migrate.call_args[1]
+        assert migrate_kwargs.get("auto") is True
+        assert migrate_kwargs.get("silent") is True
+        assert migrate_kwargs.get("trigger_sync") is True
 
 
 def test_2135076010_not_proposed():

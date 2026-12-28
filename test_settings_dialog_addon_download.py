@@ -168,6 +168,16 @@ def test_catalog_contains_fatigue_alert_addon():
     assert "Anki_EDN_Fatigue_Alert" in fatigue_item.get("alt_ids", [])
 
 
+def test_catalog_contains_mindmap_addon():
+    """Vérifie la présence de l'add-on facultatif/recommandé Vision Globale (Mindmap) EDN (2104016098)."""
+    mm_item = next((item for item in RECOMMENDED_ADDONS_CATALOG if item["id"] == "2104016098"), None)
+    assert mm_item is not None
+    assert mm_item["is_core_edn"] is False
+    assert mm_item["module_id"] == "edn_mindmap"
+    assert mm_item["url"] == "https://ankiweb.net/shared/info/2104016098"
+    assert "Anki_EDN_Mindmap" in mm_item.get("alt_ids", [])
+
+
 def test_download_symbols_addon_triggers_edn_symbols_push(fake_mw, monkeypatch, qtbot):
     """Vérifie que le téléchargement de Symbols As You Type (2040501954) déclenche l'import des symboles médicaux."""
     download_addons_mock = MagicMock()

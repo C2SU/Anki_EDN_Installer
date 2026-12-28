@@ -220,3 +220,87 @@ def test_init_editor_symbols_picker_hooks_registers_load_note():
             assert mod.on_editor_init_buttons in fake_hooks.editor_did_init_buttons
     finally:
         mod._HOOKS_REGISTERED = old_registered
+
+
+def test_only_right_empty_set_symbol_and_chi_present():
+    """Picker keeps only Ø (not ∅), merges :pas:/:jamais:/:emptyset:, and includes χ."""
+    catalog = build_symbol_catalog(db_symbols=[])
+    by_sym = {e.symbol: e for e in catalog}
+
+    assert "Ø" in by_sym
+    assert "∅" not in by_sym
+    assert by_sym["Ø"].primary_shortcut == ":pas:"
+    assert ":jamais:" in by_sym["Ø"].aliases
+    assert ":emptyset:" in by_sym["Ø"].aliases
+
+    assert "χ" in by_sym
+    assert by_sym["χ"].is_essential is True
+    assert by_sym["χ"].meaning == "Chirurgie / chirurgical"
+    assert by_sym["χ"].primary_shortcut == ":chir:"
+    assert ":chi:" in by_sym["χ"].aliases
+
+    res_chir = filter_symbols(catalog, category="maths", query="chirurgie")
+    assert any(e.symbol == "χ" for e in res_chir)
+
+
+def test_card_styles_tooltips_and_subsup_js():
+    """card_styles includes χ, new medical abbrs, chemical ions, and sub/sup tooltip pass."""
+    from Anki_EDN_Installer.card_styles import (
+        ABBR_TOOLTIPS_MAP,
+        SYMBOL_TOOLTIPS_MAP,
+        _build_symbol_tooltips_js,
+    )
+
+    assert SYMBOL_TOOLTIPS_MAP["χ"] == "Chirurgie / chirurgical"
+    assert "Ø" in SYMBOL_TOOLTIPS_MAP
+    assert "∅" in SYMBOL_TOOLTIPS_MAP
+
+    for key in (
+        "NH4+",
+        "NH₄⁺",
+        "H+",
+        "H⁺",
+        "PvCO2",
+        "PvCO₂",
+        "GNRP",
+        "Anti-MB",
+        "anti-MB",
+        "Anti-MBG",
+        "anti-MBG",
+        "AAN",
+        "GdS",
+        "GDS",
+    ):
+        assert key in ABBR_TOOLTIPS_MAP, f"Missing {key} in ABBR_TOOLTIPS_MAP"
+
+    js = _build_symbol_tooltips_js()
+    assert "applySubSupTooltips();" in js
+    assert "processSubSupRun" in js
+    assert "NH4+" in js
+    assert "PvCO2" in js
+
+
+def test_card_styles_symbol_tooltip_click_popover_and_touch_css():
+    """Le simple clic/tap sur .edn-sym-tip affiche un popover accessible et les images ont touch-action."""
+    from Anki_EDN_Installer.card_styles import (
+        DEFAULT_PREFS,
+        _build_symbol_tooltips_js,
+        _generate_dynamic_css,
+    )
+
+    js = _build_symbol_tooltips_js()
+    assert "data-edn-tip" in js
+    assert "edn-sym-tip-popover" in js
+    assert "role" in js
+    assert "Escape" in js
+    assert "_ednSymTipClickBound" in js
+
+    css_on = _generate_dynamic_css({**DEFAULT_PREFS, "showSymbolTooltips": True})
+    assert ".card img" in css_on
+    assert "touch-action: manipulation" in css_on
+    assert "#edn-sym-tip-popover" in css_on
+
+    css_off = _generate_dynamic_css({**DEFAULT_PREFS, "showSymbolTooltips": False})
+    assert ".card img" in css_off
+    assert "touch-action: manipulation" in css_off
+    assert "#edn-sym-tip-popover" not in css_off

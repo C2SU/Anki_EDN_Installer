@@ -310,9 +310,10 @@ def install_ankicollab_deck_hook():
                 orig = im._on_deck_installed
                 im._edn_orig_on_deck_installed = orig
 
-                def wrapped_on_deck_installed(install_result, deck, subscription, input_hash=None, update_timestamp_after=False):
-                    res = orig(install_result, deck, subscription, input_hash=input_hash, update_timestamp_after=update_timestamp_after)
+                def wrapped_on_deck_installed(*args, **kwargs):
+                    res = orig(*args, **kwargs)
                     try:
+                        deck = args[1] if len(args) > 1 else kwargs.get("deck")
                         deck_name = ""
                         try:
                             deck_name = str(deck.anki_dict.get("name", ""))
@@ -322,7 +323,12 @@ def install_ankicollab_deck_hook():
                         if not deck_name or "edn" in deck_name.lower():
                             log(f"[NID] Fin du téléchargement AnkiCollab ('{deck_name}'). Déclenchement automatique de la réparation des NID...")
                             target_col = getattr(mw, "col", None)
-                            migrate_nids(col=target_col, auto=True, silent=False, trigger_sync=True)
+                            migrate_nids(
+                                col=target_col,
+                                auto=True,
+                                silent=bool(kwargs.get("silent", False)),
+                                trigger_sync=True,
+                            )
                     except Exception as e:
                         log(f"[NID] Erreur réparation automatique post-téléchargement AnkiCollab : {e}")
                     return res

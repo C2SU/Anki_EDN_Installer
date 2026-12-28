@@ -69,6 +69,7 @@ SYMBOL_TOOLTIPS_MAP = {
     "α": "Est proportionnel à / en fonction de / dépend de",
     "♆": "Psychiatrique",
     "ψ": "Psychiatrique",
+    "χ": "Chirurgie / chirurgical",
     "±": "Plus ou moins",
     "≈": "Environ / analogue à",
     "≠": "Différent de",
@@ -194,7 +195,7 @@ ABBR_TOOLTIPS_MAP = {
     "FEVG": "Fraction d'éjection du ventricule gauche",
     "VG": "Ventricule gauche",
     "FC": "Fréquence cardiaque",
-    "PAM": "Pression artérielle moyenne",
+    "PAM": "Pression artérielle moyenne / Polyangéite microscopique",
     "PAD": "Pression artérielle diastolique",
     "PAs": "Pression artérielle systolique",
     "ACR": "Arrêt cardiorespiratoire",
@@ -227,6 +228,8 @@ ABBR_TOOLTIPS_MAP = {
     "BDLA": "Bronchodilatateur de longue durée d'action",
     "SpO2": "Saturation pulsée en oxygène",
     "PaO2": "Pression artérielle en oxygène",
+    "GdS": "Gaz du sang",
+    "GDS": "Gaz du sang",
     "PAC": "Pneumopathie aiguë communautaire",
     # Infectiologie & Immunologie
     "ATB": "Antibiotique / Antibiothérapie",
@@ -248,11 +251,27 @@ ABBR_TOOLTIPS_MAP = {
     "ANCA": "Anticorps anticytoplasme des polynucléaires neutrophiles",
     "SAPL": "Syndrome des antiphospholipides",
     "FAN": "Facteurs antinucléaires",
+    "AAN": "Anticorps antinucléaires",
     "DRESS": "Drug Reaction with Eosinophilia and Systemic Symptoms",
     # Néphrologie, Urologie & Gynéco-Obstétrique
     "DFG": "Débit de filtration glomérulaire",
     "MRC": "Maladie rénale chronique",
     "IRA": "Insuffisance rénale aiguë",
+    "GNRP": "Glomérulonéphrite rapidement progressive",
+    "Anti-MB": "Anticorps anti-membrane basale",
+    "anti-MB": "Anticorps anti-membrane basale",
+    "Anti-MBG": "Anticorps anti-membrane basale glomérulaire",
+    "anti-MBG": "Anticorps anti-membrane basale glomérulaire",
+    "Ac anti-MBG": "Anticorps anti-membrane basale glomérulaire (ex-maladie de Goodpasture)",
+    "MBG": "Membrane basale glomérulaire",
+    "ACG": "Artérite à cellules géantes (ex-maladie de Horton)",
+    "PAN": "Périartérite noueuse",
+    "GPA": "Granulomatose avec polyangéite (ex-maladie de Wegener)",
+    "GEPA": "Granulomatose éosinophilique avec polyangéite (ex-Churg-Strauss)",
+    "PR3": "Protéinase 3 (cible des c-ANCA)",
+    "MPO": "Myéloperoxydase (cible des p-ANCA)",
+    "HIA": "Hémorragie intra-alvéolaire",
+    "FFS": "Five Factor Score (score pronostique des vascularites)",
     "RAU": "Rétention aiguë d'urine",
     "IU": "Infection urinaire",
     "TVNIM": "Tumeur de vessie n'infiltrant pas le muscle",
@@ -365,6 +384,8 @@ ABBR_TOOLTIPS_MAP = {
     "PaO₂": "Pression artérielle en oxygène",
     "PaCO₂": "Pression artérielle en dioxyde de carbone",
     "PaCO2": "Pression artérielle en dioxyde de carbone",
+    "PvCO₂": "Pression veineuse en dioxyde de carbone",
+    "PvCO2": "Pression veineuse en dioxyde de carbone",
     "SaO₂": "Saturation artérielle en oxygène",
     "SaO2": "Saturation artérielle en oxygène",
     "FiO₂": "Fraction inspirée en oxygène",
@@ -544,6 +565,7 @@ def _build_symbol_tooltips_js() -> str:
         "    var WORD_CH = /[A-Za-zÀ-ÖØ-öø-ÿ0-9_]/;\n"
         "    var SYM_JOIN_CH = /[A-Za-zÀ-ÖØ-öø-ÿ0-9_-]/;\n"
         "    var SKIP_TAGS = {SCRIPT:1, STYLE:1, TEXTAREA:1, INPUT:1, CODE:1, PRE:1, A:1, BUTTON:1, SVG:1, KBD:1, MATH:1, 'ANKI-MATHJAX':1, 'MJX-CONTAINER':1};\n"
+        "    var SKIP_SELECTOR = '.edn-sym-tip, .tags, .edn-tags, .edn-header, .bar, .barHider, .edn-specialty-icons, .edn-tombe-stars, .MathJax, .MathJax_Display, .MathJax_Preview, anki-mathjax, mjx-container, math, kbd, a, button, code, pre, script, style, svg';\n"
         "    var MATH_RE = /\\\\\\([\\s\\S]*?\\\\\\)|\\\\\\[[\\s\\S]*?\\\\\\]|\\[latex\\][\\s\\S]*?\\[\\/latex\\]|\\[\\$\\][\\s\\S]*?\\[\\/\\$\\]|\\[\\$\\$\\][\\s\\S]*?\\[\\/\\$\\$\\]/gi;\n"
         "    var UNMATCHED_MATH_RE = /\\\\\\(|\\\\\\)|\\\\\\[|\\\\\\]/;\n"
         "    function getMathRanges(txt) {\n"
@@ -568,20 +590,144 @@ def _build_symbol_tooltips_js() -> str:
         "        }\n"
         "        return false;\n"
         "    }\n"
-        "    function shouldSkip(node) {\n"
-        "        var el = node.parentElement;\n"
+        "    function shouldSkipEl(el) {\n"
         "        if (!el) return true;\n"
-        "        if (el.closest && el.closest('.edn-sym-tip, .tags, .edn-tags, .edn-header, .bar, .barHider, .edn-specialty-icons, .edn-tombe-stars, .MathJax, .MathJax_Display, .MathJax_Preview, anki-mathjax, mjx-container, math, kbd, a, button, code, pre, script, style, svg')) return true;\n"
-        "        while (el) {\n"
-        "            if (SKIP_TAGS[el.tagName]) return true;\n"
-        "            el = el.parentElement;\n"
+        "        if (el.closest && el.closest(SKIP_SELECTOR)) return true;\n"
+        "        var cur = el;\n"
+        "        while (cur) {\n"
+        "            if (SKIP_TAGS[cur.tagName]) return true;\n"
+        "            cur = cur.parentElement;\n"
         "        }\n"
         "        return false;\n"
+        "    }\n"
+        "    function shouldSkip(node) {\n"
+        "        return shouldSkipEl(node.parentElement);\n"
+        "    }\n"
+        "    function isSimpleSubSup(node) {\n"
+        "        if (!node || node.nodeType !== 1) return false;\n"
+        "        if (node.tagName !== 'SUB' && node.tagName !== 'SUP') return false;\n"
+        "        if (node.classList && node.classList.contains('edn-sym-tip')) return false;\n"
+        "        if (node.children && node.children.length > 0) return false;\n"
+        "        var t = node.textContent || '';\n"
+        "        return t.length >= 1 && t.length <= 6;\n"
+        "    }\n"
+        "    function appendSlice(target, segments, fromPos, toPos) {\n"
+        "        for (var sIdx = 0; sIdx < segments.length; sIdx++) {\n"
+        "            var seg = segments[sIdx];\n"
+        "            if (seg.end <= fromPos || seg.start >= toPos) continue;\n"
+        "            if (seg.isSubSup) {\n"
+        "                target.appendChild(seg.node);\n"
+        "            } else {\n"
+        "                var s = Math.max(0, fromPos - seg.start);\n"
+        "                var e = Math.min(seg.text.length, toPos - seg.start);\n"
+        "                if (e > s) target.appendChild(document.createTextNode(seg.text.slice(s, e)));\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    function processSubSupRun(parent, runNodes) {\n"
+        "        var flat = '';\n"
+        "        var segments = [];\n"
+        "        for (var k = 0; k < runNodes.length; k++) {\n"
+        "            var rn = runNodes[k];\n"
+        "            var isSS = rn.nodeType === 1;\n"
+        "            var rText = isSS ? (rn.textContent || '') : (rn.nodeValue || '');\n"
+        "            segments.push({node: rn, start: flat.length, end: flat.length + rText.length, text: rText, isSubSup: isSS});\n"
+        "            flat += rText;\n"
+        "        }\n"
+        "        var mathRanges = getMathRanges(flat);\n"
+        "        if (mathRanges.length === 1 && mathRanges[0][0] === 0 && mathRanges[0][1] === flat.length) return;\n"
+        "        var matchText = flat.replace(/\\u2212/g, '-');\n"
+        "        TOKEN_RE.lastIndex = 0;\n"
+        "        var matches = [];\n"
+        "        var lastMatchEnd = 0;\n"
+        "        var m;\n"
+        "        while ((m = TOKEN_RE.exec(matchText)) !== null) {\n"
+        "            var tok = m[0];\n"
+        "            var idx = m.index;\n"
+        "            var endIdx = idx + tok.length;\n"
+        "            if (idx < lastMatchEnd) continue;\n"
+        "            if (mathRanges.length && inRanges(idx, endIdx, mathRanges)) continue;\n"
+        "            if (!ABBR_MAP[tok]) continue;\n"
+        "            var prevOk = (idx === 0) || !WORD_CH.test(matchText.charAt(idx - 1));\n"
+        "            var nextOk = (endIdx >= matchText.length) || !WORD_CH.test(matchText.charAt(endIdx));\n"
+        "            if (!prevOk || !nextOk) continue;\n"
+        "            var coversSubSup = false;\n"
+        "            var partialSubSup = false;\n"
+        "            for (var sIdx = 0; sIdx < segments.length; sIdx++) {\n"
+        "                var seg = segments[sIdx];\n"
+        "                if (seg.isSubSup && seg.start < endIdx && seg.end > idx) {\n"
+        "                    if (seg.start >= idx && seg.end <= endIdx) {\n"
+        "                        coversSubSup = true;\n"
+        "                    } else {\n"
+        "                        partialSubSup = true;\n"
+        "                        break;\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "            if (!coversSubSup || partialSubSup) continue;\n"
+        "            matches.push({start: idx, end: endIdx, tip: ABBR_MAP[tok]});\n"
+        "            lastMatchEnd = endIdx;\n"
+        "        }\n"
+        "        if (!matches.length) return;\n"
+        "        var afterRun = runNodes[runNodes.length - 1].nextSibling;\n"
+        "        var frag = document.createDocumentFragment();\n"
+        "        var pos = 0;\n"
+        "        for (var j = 0; j < matches.length; j++) {\n"
+        "            var mt = matches[j];\n"
+        "            if (mt.start > pos) appendSlice(frag, segments, pos, mt.start);\n"
+        "            var span = document.createElement('span');\n"
+        "            span.className = 'edn-sym-tip';\n"
+        "            span.setAttribute('title', mt.tip);\n"
+        "            span.setAttribute('data-edn-tip', mt.tip);\n"
+        "            appendSlice(span, segments, mt.start, mt.end);\n"
+        "            frag.appendChild(span);\n"
+        "            pos = mt.end;\n"
+        "        }\n"
+        "        if (pos < flat.length) appendSlice(frag, segments, pos, flat.length);\n"
+        "        for (var k = 0; k < runNodes.length; k++) {\n"
+        "            if (runNodes[k].parentNode === parent) parent.removeChild(runNodes[k]);\n"
+        "        }\n"
+        "        parent.insertBefore(frag, afterRun);\n"
+        "    }\n"
+        "    function applySubSupTooltips() {\n"
+        "        var subSups = document.body.querySelectorAll('sub, sup');\n"
+        "        if (!subSups || !subSups.length) return;\n"
+        "        var parents = [];\n"
+        "        for (var i = 0; i < subSups.length; i++) {\n"
+        "            var p = subSups[i].parentElement;\n"
+        "            if (!p || shouldSkipEl(p)) continue;\n"
+        "            if (parents.indexOf(p) === -1) parents.push(p);\n"
+        "        }\n"
+        "        for (var i = 0; i < parents.length; i++) {\n"
+        "            var parent = parents[i];\n"
+        "            var children = [];\n"
+        "            for (var c = parent.firstChild; c; c = c.nextSibling) children.push(c);\n"
+        "            var run = [];\n"
+        "            var hasSS = false;\n"
+        "            for (var cIdx = 0; cIdx < children.length; cIdx++) {\n"
+        "                var ch = children[cIdx];\n"
+        "                if (ch.nodeType === 3 && ch.nodeValue) {\n"
+        "                    run.push(ch);\n"
+        "                } else if (isSimpleSubSup(ch)) {\n"
+        "                    run.push(ch);\n"
+        "                    hasSS = true;\n"
+        "                } else {\n"
+        "                    if (hasSS && run.length) processSubSupRun(parent, run);\n"
+        "                    run = [];\n"
+        "                    hasSS = false;\n"
+        "                }\n"
+        "            }\n"
+        "            if (hasSS && run.length) processSubSupRun(parent, run);\n"
+        "        }\n"
         "    }\n"
         "    window._ednApplySymbolTooltips = function() {\n"
         "        try {\n"
         "            if (window.edn_prefs && window.edn_prefs.showSymbolTooltips === false) return;\n"
         "            if (typeof document === 'undefined' || !document.body) return;\n"
+        "            if (window._ednSymTipActiveTarget && !window._ednSymTipActiveTarget.isConnected && window._ednHideSymbolTooltip) {\n"
+        "                window._ednHideSymbolTooltip();\n"
+        "            }\n"
+        "            applySubSupTooltips();\n"
         "            var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);\n"
         "            var nodes = [];\n"
         "            var cur;\n"
@@ -621,6 +767,7 @@ def _build_symbol_tooltips_js() -> str:
         "                    var span = document.createElement('span');\n"
         "                    span.className = 'edn-sym-tip';\n"
         "                    span.setAttribute('title', tip);\n"
+        "                    span.setAttribute('data-edn-tip', tip);\n"
         "                    span.textContent = tok;\n"
         "                    frag.appendChild(span);\n"
         "                    last = idx + tok.length;\n"
@@ -633,6 +780,93 @@ def _build_symbol_tooltips_js() -> str:
         "            }\n"
         "        } catch (e) {}\n"
         "    };\n"
+        "    if (typeof document !== 'undefined' && !window._ednSymTipClickBound) {\n"
+        "        window._ednSymTipClickBound = true;\n"
+        "        var _hasNativePopover = typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');\n"
+        "        function getPopover() {\n"
+        "            var pop = document.getElementById('edn-sym-tip-popover');\n"
+        "            if (!pop && document.body) {\n"
+        "                pop = document.createElement('div');\n"
+        "                pop.id = 'edn-sym-tip-popover';\n"
+        "                pop.setAttribute('role', 'tooltip');\n"
+        "                if (_hasNativePopover) {\n"
+        "                    try { pop.setAttribute('popover', 'manual'); } catch (e) {}\n"
+        "                }\n"
+        "                document.body.appendChild(pop);\n"
+        "            }\n"
+        "            return pop;\n"
+        "        }\n"
+        "        function hideTip() {\n"
+        "            var pop = document.getElementById('edn-sym-tip-popover');\n"
+        "            if (pop) {\n"
+        "                pop.classList.remove('edn-sym-tip-visible');\n"
+        "                if (_hasNativePopover && typeof pop.hidePopover === 'function') {\n"
+        "                    try { pop.hidePopover(); } catch (e) {}\n"
+        "                }\n"
+        "            }\n"
+        "            if (window._ednSymTipActiveTarget) {\n"
+        "                try {\n"
+        "                    window._ednSymTipActiveTarget.classList.remove('edn-sym-tip-active');\n"
+        "                    if (window._ednSymTipActiveTarget.getAttribute('aria-describedby') === 'edn-sym-tip-popover') {\n"
+        "                        window._ednSymTipActiveTarget.removeAttribute('aria-describedby');\n"
+        "                    }\n"
+        "                } catch (e) {}\n"
+        "                window._ednSymTipActiveTarget = null;\n"
+        "            }\n"
+        "        }\n"
+        "        window._ednHideSymbolTooltip = hideTip;\n"
+        "        function showTip(targetEl, text) {\n"
+        "            var pop = getPopover();\n"
+        "            if (!pop || !targetEl || !text) return;\n"
+        "            hideTip();\n"
+        "            pop.textContent = text;\n"
+        "            pop.classList.add('edn-sym-tip-visible');\n"
+        "            if (_hasNativePopover && typeof pop.showPopover === 'function') {\n"
+        "                try { pop.showPopover(); } catch (e) {}\n"
+        "            }\n"
+        "            var rect = targetEl.getBoundingClientRect();\n"
+        "            var popRect = pop.getBoundingClientRect();\n"
+        "            var tipW = popRect.width || 200;\n"
+        "            var tipH = popRect.height || 32;\n"
+        "            var topPos = rect.top - tipH - 8;\n"
+        "            if (topPos < 8) topPos = rect.bottom + 8;\n"
+        "            var maxTop = Math.max(8, (window.innerHeight || 600) - tipH - 8);\n"
+        "            if (topPos > maxTop) topPos = maxTop;\n"
+        "            var leftPos = rect.left + (rect.width - tipW) / 2;\n"
+        "            var maxLeft = Math.max(8, (window.innerWidth || 800) - tipW - 8);\n"
+        "            if (leftPos < 8) leftPos = 8;\n"
+        "            if (leftPos > maxLeft) leftPos = maxLeft;\n"
+        "            pop.style.top = Math.round(topPos) + 'px';\n"
+        "            pop.style.left = Math.round(leftPos) + 'px';\n"
+        "            targetEl.setAttribute('aria-describedby', 'edn-sym-tip-popover');\n"
+        "            targetEl.classList.add('edn-sym-tip-active');\n"
+        "            window._ednSymTipActiveTarget = targetEl;\n"
+        "        }\n"
+        "        document.addEventListener('click', function(e) {\n"
+        "            var tipEl = e.target && e.target.closest ? e.target.closest('.edn-sym-tip') : null;\n"
+        "            if (tipEl) {\n"
+        "                var tipText = tipEl.getAttribute('data-edn-tip') || tipEl.getAttribute('title');\n"
+        "                if (!tipText) return;\n"
+        "                e.stopPropagation();\n"
+        "                var pop = document.getElementById('edn-sym-tip-popover');\n"
+        "                if (window._ednSymTipActiveTarget === tipEl && pop && pop.classList.contains('edn-sym-tip-visible')) {\n"
+        "                    hideTip();\n"
+        "                } else {\n"
+        "                    showTip(tipEl, tipText);\n"
+        "                }\n"
+        "                return;\n"
+        "            }\n"
+        "            if (e.target && e.target.closest && e.target.closest('#edn-sym-tip-popover')) return;\n"
+        "            hideTip();\n"
+        "        });\n"
+        "        document.addEventListener('keydown', function(e) {\n"
+        "            if (e.key === 'Escape') hideTip();\n"
+        "        });\n"
+        "        if (typeof window !== 'undefined') {\n"
+        "            window.addEventListener('scroll', hideTip, { capture: true, passive: true });\n"
+        "            window.addEventListener('resize', hideTip, { passive: true });\n"
+        "        }\n"
+        "    }\n"
         "    function scheduleTips() {\n"
         "        window._ednApplySymbolTooltips();\n"
         "        if (typeof setTimeout === 'function') setTimeout(window._ednApplySymbolTooltips, 40);\n"
@@ -722,7 +956,11 @@ def load_prefs() -> dict:
 
 def _generate_dynamic_css(prefs: dict) -> str:
     """Génère le CSS dynamique pour les couleurs de rang, variables CSS et infobulles symboles."""
-    css_parts = []
+    css_parts = ["""
+        .card img {
+            touch-action: manipulation;
+        }
+    """]
     if prefs.get("showRankBadge", False):
         color_a = prefs.get("rank_color_a", DEFAULT_PREFS["rank_color_a"])
         color_b = prefs.get("rank_color_b", DEFAULT_PREFS["rank_color_b"])
@@ -758,6 +996,39 @@ def _generate_dynamic_css(prefs: dict) -> str:
         .edn-sym-tip {
             border-bottom: 1px dotted rgba(100, 116, 139, 0.55);
             cursor: help;
+            touch-action: manipulation;
+        }
+        .edn-sym-tip.edn-sym-tip-active {
+            background: rgba(59, 130, 246, 0.14);
+            border-radius: 3px;
+        }
+        #edn-sym-tip-popover {
+            position: fixed;
+            inset: auto;
+            margin: 0;
+            z-index: 99998;
+            display: none;
+            max-width: min(320px, calc(100vw - 16px));
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 13px;
+            line-height: 1.4;
+            background: #1e293b;
+            color: #f8fafc;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+            text-align: left;
+            white-space: normal;
+            word-wrap: break-word;
+        }
+        #edn-sym-tip-popover.edn-sym-tip-visible {
+            display: block;
+        }
+        .nightMode #edn-sym-tip-popover,
+        .night_mode #edn-sym-tip-popover {
+            background: #334155;
+            color: #f8fafc;
+            border-color: #64748b;
         }
         """)
 

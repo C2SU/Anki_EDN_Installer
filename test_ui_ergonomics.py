@@ -5,7 +5,7 @@ Tests unitaires ciblés pour l'ergonomie UI/Qt d'Anki_EDN_Installer.
 from unittest.mock import MagicMock, patch
 
 import pytest
-from aqt.qt import QEvent, QKeyEvent, QMouseEvent, QPointF, Qt
+from aqt.qt import QEvent, QFrame, QKeyEvent, QMouseEvent, QPointF, Qt
 
 from Anki_EDN_Installer.ui_theme import (
     build_tooltip_qss,
@@ -184,9 +184,23 @@ def test_settings_dialog_live_card_preview(monkeypatch, qtbot):
     assert hasattr(dlg, "preview_card_outer")
     assert hasattr(dlg, "preview_rank_bar")
 
-    # Rank bar color changes with rank toggle
+    # Ensure there is only one live preview panel and it belongs to Réglages Cartes (index 2)
+    preview_panels = dlg.findChildren(QFrame, "ednCardPreviewPanel")
+    assert len(preview_panels) == 1
+    cards_tab = dlg.section_stack.widget(2)
+    linked_tab = dlg.section_stack.widget(3)
+    assert cards_tab.isAncestorOf(preview_panels[0])
+    assert cards_tab.isAncestorOf(dlg.preview_card_outer)
+    assert cards_tab.isAncestorOf(dlg.combo_preview_rank)
+    assert cards_tab.isAncestorOf(dlg.combo_preview_state)
+    assert not linked_tab.isAncestorOf(preview_panels[0])
+
+    # Rank bar color changes with rank toggle and rank selector
     dlg.cb_rank.setChecked(True)
     assert dlg.rank_color_a in dlg.preview_rank_bar.styleSheet()
+    idx_rank_b = dlg.combo_preview_rank.findData("B")
+    dlg.combo_preview_rank.setCurrentIndex(idx_rank_b)
+    assert dlg.rank_color_b in dlg.preview_rank_bar.styleSheet()
 
     # Icons and tombe stars visibility toggles
     dlg.cb_icons.setChecked(False)

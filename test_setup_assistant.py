@@ -747,4 +747,105 @@ def test_mobile_prefs_js_excludes_symbol_tooltips(tmp_path, monkeypatch):
     assert "edn-sym-tip" not in js_text
 
 
+def test_detect_edn_preset_preserves_custom_fsrs_weights(temp_anki_col, monkeypatch):
+    """Un ancien utilisateur avec FSRS et poids perso sur Default garde cb_preset décochée."""
+    col, edn_did, _ = temp_anki_col
+    col.set_config("fsrs", True)
+    default_conf = col.decks.get_config(1)
+    default_conf["fsrsParams5"] = [0.4, 0.6, 2.4, 5.8, 4.9, 0.9, 0.8, 0.0, 1.5, 0.1]
+    default_conf["desiredRetention"] = 0.90
+    col.decks.update_config(default_conf)
+
+    status = detect_edn_preset_status(col=col)
+    assert status["done"] is True
+    assert status.get("custom_preset") is True
+    assert status.get("has_custom_fsrs") is True
+    assert status["badge"] == "Préréglage perso détecté"
+    assert "Default" in status["details"]
+
+    fake_mw = MagicMock()
+    fake_mw.col = col
+    fake_mw.pm = MagicMock()
+    fake_mw.pm.profile = {"autoSync": True, "syncMedia": True}
+    fake_mw.addonManager = MagicMock()
+    fake_mw.addonManager.allAddons.return_value = []
+    monkeypatch.setattr("Anki_EDN_Installer.setup_assistant.mw", fake_mw)
+
+    app = QApplication.instance() or QApplication([])
+    dialog = EDNSetupAssistantDialog(parent=None, is_startup=False, col=col)
+    assert dialog.cb_preset.isChecked() is False
+    dialog.close()
+
+
+def test_detect_edn_preset_preserves_studied_user_on_default(temp_anki_col, monkeypatch):
+    """Un ancien utilisateur avec FSRS actif et cartes déjà étudiées sur Default garde cb_preset décochée."""
+    col, edn_did, _ = temp_anki_col
+    col.set_config("fsrs", True)
+
+    # Simuler au moins une carte déjà étudiée (-is:new)
+    cid = col.find_cards('"deck:Anki EDN"')[0]
+    card = col.get_card(cid)
+    card.type = 2
+    card.queue = 2
+    col.update_card(card)
+
+    status = detect_edn_preset_status(col=col)
+    assert status["done"] is True
+    assert status.get("custom_preset") is True
+    assert status["badge"] == "Préréglage perso détecté"
+
+    fake_mw = MagicMock()
+    fake_mw.col = col
+    fake_mw.pm = MagicMock()
+    fake_mw.pm.profile = {"autoSync": True, "syncMedia": True}
+    fake_mw.addonManager = MagicMock()
+    fake_mw.addonManager.allAddons.return_value = []
+    monkeypatch.setattr("Anki_EDN_Installer.setup_assistant.mw", fake_mw)
+
+    app = QApplication.instance() or QApplication([])
+    dialog = EDNSetupAssistantDialog(parent=None, is_startup=False, col=col)
+    assert dialog.cb_preset.isChecked() is False
+    dialog.close()
+
+
+def test_finalize_does_not_overwrite_existing_fsrs_preset_for_studied_user(temp_anki_col, monkeypatch):
+    """finalize() avec already_studied=True et FSRS actif ne remplace pas le préréglage perso."""
+    col, edn_did, _ = temp_anki_col
+    col.set_config("fsrs", True)
+    custom_conf = col.decks.add_config_returning_id("Mon FSRS Perso")
+    conf_obj = col.decks.get_config(custom_conf)
+    conf_obj["fsrsParams5"] = [0.5, 0.7, 2.0]
+    col.decks.update_config(conf_obj)
+    edn_deck = col.decks.get(edn_did)
+    edn_deck["conf"] = custom_conf
+    col.decks.save(edn_deck)
+
+    profile_dict = {
+        "anki_edn_setup": {
+            "stage": "ankicollab",
+            "already_studied": True,
+        }
+    }
+    fake_mw = MagicMock()
+    fake_mw.col = col
+    fake_mw.pm.profile = profile_dict
+    fake_mw.addonManager.allAddons.return_value = []
+    monkeypatch.setattr("Anki_EDN_Installer.setup_assistant.mw", fake_mw)
+    monkeypatch.setattr("Anki_EDN_Installer.setup_assistant.showInfo", lambda *a, **kw: None)
+
+    finalize(col=col)
+
+    assert col.decks.get(edn_did)["conf"] == custom_conf
+
+
+def test_apply_edn_deck_preset_reports_preserved_previous_preset(temp_anki_col):
+    """apply_edn_deck_preset indique que l'ancien préréglage reste intact dans Options du paquet."""
+    col, _, _ = temp_anki_col
+    ok, msg = apply_edn_deck_preset(col=col)
+    assert ok is True
+    assert "Default" in msg
+    assert "conservé intact" in msg
+
+
+
 

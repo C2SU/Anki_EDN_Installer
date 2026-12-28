@@ -10,6 +10,17 @@ from aqt.utils import showInfo, showWarning, askUser, tooltip
 
 from .filtered_decks import (
     ROOT_DECK_NAME,
+    ORDER_SMART_SORT,
+    ITEM_SORT_NUMBER,
+    ITEM_SORT_CARDS_DESC,
+    ITEM_SORT_RATIO_UNSUSPENDED,
+    ITEM_SORT_RATIO_TOTAL,
+    ORDERED_MINDMAP_OFF,
+    ORDERED_MINDMAP_AFTER,
+    ORDERED_MINDMAP_BEFORE,
+    ORDERED_MINDMAP_BOTH,
+    VALID_ORDERED_MINDMAP_MODES,
+    resolve_item_sort_mode,
     normalize_tag_key,
     sort_specialties_by_priority,
     analyze_edn_curriculum,
@@ -753,6 +764,10 @@ class FilteredDecksDialog(QDialog):
 
         self.order_combo = NoWheelComboBox()
         self.order_combo.addItem("Hériter du deck EDN principal (Recommandé)", "inherit")
+        self.order_combo.addItem(
+            "Tri intelligent (Sommaire → Sémiologie → Examens → Thérapeutique)",
+            ORDER_SMART_SORT,
+        )
         self.order_combo.addItem("Facilité décroissante (FSRS / Intervalles)", "ease_desc")
         self.order_combo.addItem("Ordre d'échéance (Cartes dues en premier)", 6)
         self.order_combo.addItem("Ordre d'ajout (Chronologique / Date de création)", 5)
@@ -761,7 +776,17 @@ class FilteredDecksDialog(QDialog):
         self.order_combo.addItem("Plus ancien révisé en premier", 0)
         self.order_combo.addItem("Intervalles croissants", 2)
         self.order_combo.addItem("Intervalles décroissants", 3)
+        self.order_combo.currentIndexChanged.connect(self._update_order_hint)
         options_layout.addWidget(self.order_combo)
+
+        self.smart_sort_hint_label = QLabel(
+            "1. Sommaire → 2. Définitions & Sémiologie\n"
+            "3. Examens complémentaires → 4. Thérapeutique & Scores"
+        )
+        self.smart_sort_hint_label.setObjectName("MutedHint")
+        self.smart_sort_hint_label.setWordWrap(True)
+        self.smart_sort_hint_label.setVisible(False)
+        options_layout.addWidget(self.smart_sort_hint_label)
 
         # Seuil d'attribution
         threshold_row = QHBoxLayout()
@@ -786,10 +811,23 @@ class FilteredDecksDialog(QDialog):
         options_layout.addWidget(self.resched_checkbox)
 
         # Tri des items et notification session ordonnée
-        self.sort_items_by_cards_cb = QCheckBox("Trier les items par cartes restantes")
-        self.sort_items_by_cards_cb.setToolTip("Classe les paquets d'items du plus rempli au plus vide dans l'écran principal d'Anki et en révision ordonnée.")
-        self.sort_items_by_cards_cb.setChecked(False)
-        options_layout.addWidget(self.sort_items_by_cards_cb)
+        item_sort_label = QLabel("Tri des items (écran principal & révision ordonnée)")
+        item_sort_label.setObjectName("FieldLabel")
+        options_layout.addWidget(item_sort_label)
+
+        self.item_sort_combo = NoWheelComboBox()
+        self.item_sort_combo.addItem("Par numéro (ordre alphabétique)", ITEM_SORT_NUMBER)
+        self.item_sort_combo.addItem("Nombre de cartes dues ↓", ITEM_SORT_CARDS_DESC)
+        self.item_sort_combo.addItem("Part due / cartes désuspendues ↓ (retard réel)", ITEM_SORT_RATIO_UNSUSPENDED)
+        self.item_sort_combo.addItem("Part due / total de l'item ↓", ITEM_SORT_RATIO_TOTAL)
+        self.item_sort_combo.setToolTip(
+            "Détermine l'ordre des items dans l'écran principal d'Anki et en révision ordonnée :\n"
+            "• Numéro : ordre numérique/alphabétique\n"
+            "• Cartes dues ↓ : nombre brut de cartes restantes\n"
+            "• Part due / désuspendues ↓ : priorité aux items les plus en retard sur les cartes débloquées\n"
+            "• Part due / total ↓ : proportion de cartes dues sur l'ensemble de l'item"
+        )
+        options_layout.addWidget(self.item_sort_combo)
 
         self.ordered_notify_cb = QCheckBox("Notifier au changement d'item (révision ordonnée)")
         self.ordered_notify_cb.setToolTip("Affiche un bandeau intégré non natif lors du passage automatique d'un item à l'autre.")
@@ -803,6 +841,22 @@ class FilteredDecksDialog(QDialog):
         )
         self.ordered_ignore_subdecks_cb.setChecked(True)
         options_layout.addWidget(self.ordered_ignore_subdecks_cb)
+
+        mindmap_mode_label = QLabel("Mindmap EDN en révision ordonnée")
+        mindmap_mode_label.setObjectName("FieldLabel")
+        options_layout.addWidget(mindmap_mode_label)
+
+        self.ordered_mindmap_combo = NoWheelComboBox()
+        self.ordered_mindmap_combo.addItem("Désactivée", ORDERED_MINDMAP_OFF)
+        self.ordered_mindmap_combo.addItem("À la fin de chaque item", ORDERED_MINDMAP_AFTER)
+        self.ordered_mindmap_combo.addItem("Avant chaque item (plein écran, page blanche)", ORDERED_MINDMAP_BEFORE)
+        self.ordered_mindmap_combo.addItem("Avant et à la fin de chaque item", ORDERED_MINDMAP_BOTH)
+        self.ordered_mindmap_combo.setToolTip(
+            "Affiche automatiquement la mindmap de l'item (si Anki_EDN_Mindmap est installé) :\n"
+            "• Avant : affiche la mindmap pliée en plein écran avant les questions (technique de la page blanche) avec bouton pour passer en révision\n"
+            "• Fin : ouvre la mindmap de synthèse à la fin de chaque item avec pause avant le suivant"
+        )
+        options_layout.addWidget(self.ordered_mindmap_combo)
 
         right_layout.addWidget(options_group)
 
@@ -936,6 +990,7 @@ class FilteredDecksDialog(QDialog):
             idx = self.order_combo.findData(order_val)
             if idx >= 0:
                 self.order_combo.setCurrentIndex(idx)
+        self._update_order_hint()
 
         # FSRS rééchelonnement
         resched = self.saved_settings.get("resched")
@@ -947,10 +1002,12 @@ class FilteredDecksDialog(QDialog):
         if filter_selected is not None:
             self.filter_only_selected_cb.setChecked(bool(filter_selected))
 
-        # Tri des items par cartes et notification session ordonnée
-        sort_by_cards = self.saved_settings.get("sort_items_by_cards")
-        if sort_by_cards is not None and hasattr(self, "sort_items_by_cards_cb"):
-            self.sort_items_by_cards_cb.setChecked(bool(sort_by_cards))
+        # Tri des items par cartes / ratio et notification session ordonnée
+        item_sort_mode = resolve_item_sort_mode(self.saved_settings)
+        if hasattr(self, "item_sort_combo"):
+            idx = self.item_sort_combo.findData(item_sort_mode)
+            if idx >= 0:
+                self.item_sort_combo.setCurrentIndex(idx)
 
         ordered_notify = self.saved_settings.get("ordered_notify_item_change")
         if ordered_notify is not None and hasattr(self, "ordered_notify_cb"):
@@ -959,6 +1016,12 @@ class FilteredDecksDialog(QDialog):
         ordered_ignore_subdecks = self.saved_settings.get("ordered_ignore_subdecks")
         if ordered_ignore_subdecks is not None and hasattr(self, "ordered_ignore_subdecks_cb"):
             self.ordered_ignore_subdecks_cb.setChecked(bool(ordered_ignore_subdecks))
+
+        mindmap_mode = self.saved_settings.get("ordered_mindmap_mode", ORDERED_MINDMAP_OFF)
+        if hasattr(self, "ordered_mindmap_combo"):
+            idx = self.ordered_mindmap_combo.findData(mindmap_mode)
+            if idx >= 0:
+                self.ordered_mindmap_combo.setCurrentIndex(idx)
 
         # Ordre de priorité des matières
         raw_priority = self.saved_settings.get("specialty_priority_order", [])
@@ -1600,8 +1663,15 @@ class FilteredDecksDialog(QDialog):
         """Rétrocompatibilité : retourne la liste des spécialités sélectionnées."""
         return self.get_selected_data()[0]
 
+    def _update_order_hint(self):
+        """Affiche la légende des 4 paliers lorsque le Tri intelligent est sélectionné."""
+        if hasattr(self, "smart_sort_hint_label") and hasattr(self, "order_combo"):
+            self.smart_sort_hint_label.setVisible(
+                self.order_combo.currentData() == ORDER_SMART_SORT
+            )
+
     def collect_current_settings(self) -> Dict[str, Any]:
-        """Collecte l'ensemble des réglages actuels de l'interface."""
+        """Collecte l'ensemble des réglages actuels de l'interface en préservant les clés existantes."""
         selected_specs, selected_items = self.get_selected_data()
         fully_checked = []
         for sp, parent in self.specialty_items.items():
@@ -1611,19 +1681,36 @@ class FilteredDecksDialog(QDialog):
         scope = "volet_matiere" if self.radio_scope_matiere.isChecked() else "item_complet"
         card_filter = self.status_combo.currentData() or "due_only"
         rank_filter = self.rank_combo.currentData() or "all"
-        order_val = self.order_combo.currentData() or "inherit"
+        order_val = self.order_combo.currentData()
+        if order_val is None:
+            order_val = "inherit"
         resched = self.resched_checkbox.isChecked()
         filter_selected = self.filter_only_selected_cb.isChecked()
-        sort_by_cards = self.sort_items_by_cards_cb.isChecked() if hasattr(self, "sort_items_by_cards_cb") else False
+        item_sort_mode = (
+            self.item_sort_combo.currentData()
+            if hasattr(self, "item_sort_combo")
+            else ITEM_SORT_NUMBER
+        ) or ITEM_SORT_NUMBER
+        sort_by_cards = (item_sort_mode != ITEM_SORT_NUMBER)
         ordered_notify = self.ordered_notify_cb.isChecked() if hasattr(self, "ordered_notify_cb") else True
         ordered_ignore_subdecks = (
             self.ordered_ignore_subdecks_cb.isChecked()
             if hasattr(self, "ordered_ignore_subdecks_cb")
             else True
         )
+        ordered_mindmap_mode = (
+            self.ordered_mindmap_combo.currentData()
+            if hasattr(self, "ordered_mindmap_combo")
+            else ORDERED_MINDMAP_OFF
+        )
+        if ordered_mindmap_mode not in VALID_ORDERED_MINDMAP_MODES:
+            ordered_mindmap_mode = ORDERED_MINDMAP_OFF
         threshold = self.threshold_spin.value()
 
-        return {
+        base = dict(self.saved_settings) if isinstance(self.saved_settings, dict) else {}
+        if order_val != ORDER_SMART_SORT:
+            base["previous_non_smart_order"] = order_val
+        base.update({
             "selected_specs": selected_specs,
             "selected_items": selected_items,
             "fully_checked_specs": fully_checked,
@@ -1635,10 +1722,13 @@ class FilteredDecksDialog(QDialog):
             "order": order_val,
             "resched": resched,
             "filter_only_selected": filter_selected,
+            "item_sort_mode": item_sort_mode,
             "sort_items_by_cards": sort_by_cards,
             "ordered_notify_item_change": ordered_notify,
             "ordered_ignore_subdecks": ordered_ignore_subdecks,
-        }
+            "ordered_mindmap_mode": ordered_mindmap_mode,
+        })
+        return base
 
     def save_current_settings(self):
         """Enregistre les réglages actuels de l'utilisateur."""
@@ -1705,7 +1795,9 @@ class FilteredDecksDialog(QDialog):
         rank_filter = self.rank_combo.currentData() or "all"
         resched = self.resched_checkbox.isChecked()
 
-        order_val = self.order_combo.currentData() or "inherit"
+        order_val = self.order_combo.currentData()
+        if order_val is None:
+            order_val = "inherit"
 
         options = {
             "root_name": ROOT_DECK_NAME,
@@ -1746,10 +1838,16 @@ class FilteredDecksDialog(QDialog):
             created = res.get("created_decks", 0)
             cards = res.get("rebuilt_cards", 0)
             preset_name = res.get("inherited_preset_name", "Par défaut")
+            order_line = (
+                "• Ordre des cartes : Tri intelligent (Sommaire → Thérapeutique)\n"
+                if order_val == ORDER_SMART_SORT
+                else ""
+            )
             showInfo(
                 f"Génération terminée avec succès.\n\n"
                 f"• Paquets filtrés créés / mis à jour : {created}\n"
                 f"• Cartes actuellement allouées : {cards}\n"
+                f"{order_line}"
                 f"• Options de révision héritées : Preset '{preset_name}'\n"
                 f"• Emplacement : {ROOT_DECK_NAME}\n\n"
                 f"L'arborescence est disponible dans la fenêtre principale d'Anki.",

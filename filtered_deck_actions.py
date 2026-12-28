@@ -12,6 +12,7 @@ Et dans la page d'aperçu d'une matière :
 
 import re
 import html
+import time
 from typing import Optional, Tuple, List, Any, Dict
 
 from aqt import mw, gui_hooks
@@ -21,6 +22,22 @@ from aqt.overview import Overview, OverviewContent
 from .logger import log, log_error
 from .filtered_decks import (
     ROOT_DECK_NAME,
+    ORDER_SMART_SORT,
+    ITEM_SORT_NUMBER,
+    ITEM_SORT_CARDS_DESC,
+    ITEM_SORT_RATIO_UNSUSPENDED,
+    ITEM_SORT_RATIO_TOTAL,
+    VALID_ITEM_SORT_MODES,
+    ORDERED_MINDMAP_OFF,
+    ORDERED_MINDMAP_AFTER,
+    ORDERED_MINDMAP_BEFORE,
+    ORDERED_MINDMAP_BOTH,
+    VALID_ORDERED_MINDMAP_MODES,
+    resolve_item_sort_mode,
+    compute_weighted_due_ratio,
+    get_filtered_decks_card_pools,
+    invalidate_filtered_decks_cache,
+    apply_smart_sort_to_filtered_deck,
     load_filtered_decks_settings,
     save_filtered_decks_settings,
     get_edn_filtered_deck_ids,
@@ -31,6 +48,59 @@ from .filtered_decks import (
     rebuild_all_edn_filtered_decks,
     _is_generalites_label,
 )
+
+_ITEM_SORT_LABELS = {
+    ITEM_SORT_NUMBER: "Numéro",
+    ITEM_SORT_CARDS_DESC: "Cartes dues ↓",
+    ITEM_SORT_RATIO_UNSUSPENDED: "Part due / désuspendues ↓",
+    ITEM_SORT_RATIO_TOTAL: "Part due / total ↓",
+}
+
+_ORDERED_MINDMAP_LABELS = {
+    ORDERED_MINDMAP_OFF: "Mindmap : Désactivée",
+    ORDERED_MINDMAP_AFTER: "Mindmap : Fin d'item",
+    ORDERED_MINDMAP_BEFORE: "Mindmap : Avant item",
+    ORDERED_MINDMAP_BOTH: "Mindmap : Avant & Fin",
+}
+
+_MINDMAP_ADDON_IDS = ("Anki_EDN_Mindmap", "2104016098")
+
+
+def is_mindmap_addon_installed() -> bool:
+    """Retourne True si l'add-on Anki_EDN_Mindmap est installé et activé."""
+    try:
+        from .shared_menu import get_registered_modules, is_module_enabled
+    except Exception:
+        get_registered_modules = None
+        is_module_enabled = None
+
+    def _module_enabled() -> bool:
+        if is_module_enabled is None:
+            return True
+        try:
+            return bool(is_module_enabled("edn_mindmap"))
+        except Exception:
+            return True
+
+    mgr = getattr(mw, "addonManager", None) if mw else None
+    if mgr and hasattr(mgr, "allAddons"):
+        try:
+            installed = set(mgr.allAddons())
+            for aid in _MINDMAP_ADDON_IDS:
+                if aid in installed:
+                    enabled = mgr.isEnabled(aid) if hasattr(mgr, "isEnabled") else True
+                    return bool(enabled) and _module_enabled()
+        except Exception:
+            pass
+
+    if get_registered_modules is not None:
+        try:
+            if "edn_mindmap" in get_registered_modules():
+                return _module_enabled()
+        except Exception:
+            pass
+
+    return False
 
 
 def is_edn_filtered_deck(deck: Optional[dict]) -> bool:
@@ -107,6 +177,17 @@ def get_suspended_counts(col, query_rank_a_suspended: str, query_all_suspended: 
     except Exception as e:
         log_error(f"Erreur calcul compteurs cartes suspendues: {e}")
         return (0, 0)
+
+
+def get_filtered_deck_card_count(col, did: int) -> int:
+    """Retourne le nombre de cartes actuellement présentes dans le paquet filtré `did`."""
+    if not col or not did:
+        return 0
+    try:
+        return int(col.db.scalar("SELECT COUNT(*) FROM cards WHERE did = ?", int(did)) or 0)
+    except Exception as e:
+        log_error(f"Erreur comptage cartes paquet filtré {did}: {e}")
+        return 0
 
 
 def get_new_active_cids(col, clean_base: str, did: int) -> List[int]:
@@ -201,6 +282,10 @@ def _shared_card_styles() -> str:
   border-color: var(--button-primary-bg, #0969da);
   font-weight: 600;
 }
+.edn-select {
+  appearance: auto;
+  padding-right: 8px;
+}
 .edn-resume-row {
   margin-bottom: 10px;
 }
@@ -240,6 +325,7 @@ def get_quick_actions_visibility(settings: Optional[Dict[str, Any]] = None) -> D
         "browse",
         "unsuspend_a",
         "unsuspend_all",
+        "smart_sort",
         "scaffold_learn_now",
         "ordered_start",
         "sort_toggle",
@@ -252,6 +338,8 @@ def get_quick_actions_visibility(settings: Optional[Dict[str, Any]] = None) -> D
             res[k] = bool(cfg[full_k])
         elif k in cfg:
             res[k] = bool(cfg[k])
+        elif k == "smart_sort" and "quick_actions_show_scaffold_learn_now" in cfg:
+            res[k] = bool(cfg["quick_actions_show_scaffold_learn_now"])
         else:
             res[k] = True
     return res
@@ -272,16 +360,26 @@ def render_action_panel(
     count_new: int = 0,
     resume_info: Optional[Dict[str, Any]] = None,
     visibility: Optional[Dict[str, bool]] = None,
+    count_deck_cards: int = 0,
 ) -> str:
     """Génère l'encart HTML/CSS sobre des actions rapides EDN (conforme kill-ai-slop)."""
     vis = get_quick_actions_visibility(visibility)
 
     disabled_a = 'disabled="disabled"' if count_a == 0 else ""
     disabled_all = 'disabled="disabled"' if count_all == 0 else ""
+    disabled_smart = 'disabled="disabled"' if count_deck_cards == 0 else ""
     disabled_scaff = 'disabled="disabled"' if count_new == 0 else ""
 
     title_a = "Aucune carte de rang A suspendue restante" if count_a == 0 else f"Dé-suspendre les {count_a} carte(s) de rang A"
     title_all = "Aucune carte suspendue restante" if count_all == 0 else f"Dé-suspendre les {count_all} carte(s) suspendue(s)"
+    title_smart = (
+        "Aucune carte présente dans ce paquet filtré"
+        if count_deck_cards == 0
+        else (
+            f"Réordonner les {count_deck_cards} carte(s) du paquet "
+            "(Sommaire → Définitions & Sémiologie → Examens complémentaires → Thérapeutique & Scores)"
+        )
+    )
     title_scaff = (
         "Aucune carte nouvelle active à trier"
         if count_new == 0
@@ -321,6 +419,11 @@ def render_action_panel(
             f'<button type="button" class="edn-btn" onclick="pycmd(\'edn_action:unsuspend_all\')" '
             f'{disabled_all} title="{title_all}">Dé-suspendre tout <span class="edn-badge">({count_all})</span></button>'
         )
+    if vis["smart_sort"]:
+        action_buttons.append(
+            f'<button type="button" class="edn-btn" onclick="pycmd(\'edn_action:smart_sort_deck\')" '
+            f'{disabled_smart} title="{title_smart}">Tri intelligent <span class="edn-badge">({count_deck_cards})</span></button>'
+        )
     if vis["scaffold_learn_now"]:
         action_buttons.append(
             f'<button type="button" class="edn-btn" onclick="pycmd(\'edn_action:scaffold_learn_now\')" '
@@ -357,6 +460,10 @@ def _render_ordered_action_panel(
     sort_by_cards: bool,
     ignore_subdecks: Optional[bool] = None,
     visibility: Optional[Dict[str, bool]] = None,
+    use_smart_sort: bool = False,
+    sort_mode: Optional[str] = None,
+    mindmap_mode: Optional[str] = None,
+    mindmap_available: Optional[bool] = None,
 ) -> str:
     """Génère l'encart d'actions rapides pour un conteneur EDN (racine ou matière)."""
     vis = get_quick_actions_visibility(visibility)
@@ -366,7 +473,8 @@ def _render_ordered_action_panel(
 
     disabled_start = 'disabled="disabled"' if total_cards == 0 else ""
     checked_attr = 'checked="checked"' if notify_enabled else ""
-    sort_label = "Tri : Cartes ↓" if sort_by_cards else "Tri : Numéro"
+    smart_checked_attr = 'checked="checked"' if use_smart_sort else ""
+    effective_mode = resolve_item_sort_mode(sort_by_cards=sort_by_cards, sort_mode=sort_mode)
 
     guided_sc = html.escape(_get_guided_shortcut_hint())
     full_start_title = f"{start_title} ({guided_sc})"
@@ -379,9 +487,16 @@ def _render_ordered_action_panel(
             f'<span class="edn-badge">{badge_text}</span></button>'
         )
     if vis["sort_toggle"]:
+        options_sort_html = "".join(
+            f'<option value="{m}"{" selected=\"selected\"" if m == effective_mode else ""}>'
+            f'Tri : {html.escape(_ITEM_SORT_LABELS.get(m, m))}</option>'
+            for m in VALID_ITEM_SORT_MODES
+        )
         group_buttons.append(
-            f'<button type="button" class="edn-btn" onclick="pycmd(\'edn_action:toggle_sort_items\')" '
-            f'title="Basculer l\'ordre des matières et items (du plus rempli au plus vide ou par numéro)">{sort_label}</button>'
+            f'<select class="edn-btn edn-select" '
+            f'onchange="pycmd(\'edn_action:set_sort_items:\' + this.value)" '
+            f'title="Choisir le critère de tri des items (numéro, cartes dues, part due / désuspendues ou part due / total)">'
+            f'{options_sort_html}</select>'
         )
 
     group_html = ""
@@ -403,12 +518,32 @@ def _render_ordered_action_panel(
       Toutes matières confondues (item par item)
     </label>"""
 
+        smart_sort_option_html = f"""
+    <label class="edn-actions-option" title="Trie les cartes de chaque paquet selon l'ordre pédagogique : Sommaire → Définitions &amp; Sémiologie → Examens complémentaires → Thérapeutique &amp; Scores">
+      <input type="checkbox" {smart_checked_attr} onchange="pycmd('edn_action:toggle_smart_sort_order')" />
+      Tri intelligent des cartes
+    </label>"""
+
+        show_mindmap = is_mindmap_addon_installed() if mindmap_available is None else bool(mindmap_available)
+        mindmap_select_html = ""
+        if show_mindmap:
+            eff_mm = mindmap_mode if mindmap_mode in VALID_ORDERED_MINDMAP_MODES else ORDERED_MINDMAP_OFF
+            mm_opts_html = "".join(
+                f'<option value="{m}"{" selected=\"selected\"" if m == eff_mm else ""}>'
+                f'{html.escape(_ORDERED_MINDMAP_LABELS.get(m, m))}</option>'
+                for m in VALID_ORDERED_MINDMAP_MODES
+            )
+            mindmap_select_html = f"""
+    <select class="edn-btn edn-select" onchange="pycmd('edn_action:set_ordered_mindmap_mode:' + this.value)" title="Afficher automatiquement la Mindmap EDN avant et/ou après chaque item en révision ordonnée">
+      {mm_opts_html}
+    </select>"""
+
         options_html = f"""
   <div style="display:flex; justify-content:center; flex-wrap:wrap; gap:14px;">
     <label class="edn-actions-option">
       <input type="checkbox" {checked_attr} onchange="pycmd('edn_action:toggle_ordered_notify')" />
       Notifier au changement d'item (bandeau intégré)
-    </label>{ignore_subdecks_html}
+    </label>{smart_sort_option_html}{ignore_subdecks_html}{mindmap_select_html}
   </div>"""
 
     return _shared_card_styles() + f"""
@@ -424,23 +559,37 @@ def render_subject_action_panel(
     notify_enabled: bool,
     sort_by_cards: bool,
     visibility: Optional[Dict[str, bool]] = None,
+    use_smart_sort: bool = False,
+    sort_mode: Optional[str] = None,
+    mindmap_mode: Optional[str] = None,
+    mindmap_available: Optional[bool] = None,
 ) -> str:
     """Génère l'encart d'actions rapides pour un paquet conteneur de matière EDN."""
+    mode_desc = "en tri intelligent" if use_smart_sort else "en facilité décroissante"
     title_start = (
         "Aucune carte à réviser dans cette matière"
         if total_cards == 0
-        else f"Réviser les {active_items_count} item(s) ({total_cards} carte(s)) en facilité décroissante sans retour au menu"
+        else f"Réviser les {active_items_count} item(s) ({total_cards} carte(s)) {mode_desc} sans retour au menu"
+    )
+    start_label = (
+        "Révision ordonnée (item par item, tri intelligent)"
+        if use_smart_sort
+        else "Révision ordonnée (item par item, facilité ↓)"
     )
     return _render_ordered_action_panel(
         panel_title="Actions rapides EDN — Matière",
         start_action="edn_action:start_ordered_subject",
-        start_label="Révision ordonnée (item par item, facilité ↓)",
+        start_label=start_label,
         start_title=title_start,
         badge_text=f"({active_items_count} • {total_cards})",
         total_cards=total_cards,
         notify_enabled=notify_enabled,
         sort_by_cards=sort_by_cards,
         visibility=visibility,
+        use_smart_sort=use_smart_sort,
+        sort_mode=sort_mode,
+        mindmap_mode=mindmap_mode,
+        mindmap_available=mindmap_available,
     )
 
 
@@ -452,20 +601,26 @@ def render_root_action_panel(
     sort_by_cards: bool,
     ignore_subdecks: bool = True,
     visibility: Optional[Dict[str, bool]] = None,
+    use_smart_sort: bool = False,
+    sort_mode: Optional[str] = None,
+    mindmap_mode: Optional[str] = None,
+    mindmap_available: Optional[bool] = None,
 ) -> str:
     """Génère l'encart d'actions rapides pour le paquet racine 'EDN - Paquets Filtrés'."""
+    mode_desc = "en tri intelligent" if use_smart_sort else "en facilité décroissante"
     title_start = (
         "Aucune carte à réviser dans EDN - Paquets Filtrés"
         if total_cards == 0
         else (
             f"Réviser les {active_subjects_count} matière(s) ({active_items_count} item(s), "
-            f"{total_cards} carte(s)) en facilité décroissante sans retour au menu"
+            f"{total_cards} carte(s)) {mode_desc} sans retour au menu"
         )
     )
+    order_short = "tri intelligent" if use_smart_sort else "facilité ↓"
     start_label = (
-        "Révision ordonnée (item par item, facilité ↓)"
+        f"Révision ordonnée (item par item, {order_short})"
         if ignore_subdecks
-        else "Révision ordonnée (matières > items, facilité ↓)"
+        else f"Révision ordonnée (matières > items, {order_short})"
     )
     return _render_ordered_action_panel(
         panel_title="Actions rapides EDN — Toutes matières",
@@ -478,6 +633,10 @@ def render_root_action_panel(
         sort_by_cards=sort_by_cards,
         ignore_subdecks=ignore_subdecks,
         visibility=visibility,
+        use_smart_sort=use_smart_sort,
+        sort_mode=sort_mode,
+        mindmap_mode=mindmap_mode,
+        mindmap_available=mindmap_available,
     )
 
 
@@ -487,7 +646,16 @@ def execute_unsuspend_and_rebuild_sync(col, did: int, cids: List[int]) -> int:
         return 0
     col.sched.unsuspend_cards(cids)
     res = col.sched.rebuild_filtered_deck(did)
+    if load_filtered_decks_settings().get("order") == ORDER_SMART_SORT:
+        apply_smart_sort_to_filtered_deck(col, did)
     return getattr(res, "count", 0)
+
+
+def execute_smart_sort_deck_sync(col, did: int) -> Dict[str, Any]:
+    """Trie sur place les cartes présentes dans le paquet filtré `did` selon le Scaffolding pédagogique."""
+    if not col or not did:
+        return {"sorted_count": 0, "sorted_cids": [], "tier_breakdown": {0: 0, 1: 0, 2: 0, 3: 0}}
+    return apply_smart_sort_to_filtered_deck(col, did)
 
 
 def execute_scaffold_and_learn_now_sync(col, did: int, cids: List[int]) -> Dict[str, int]:
@@ -512,6 +680,28 @@ def execute_scaffold_and_learn_now_sync(col, did: int, cids: List[int]) -> Dict[
     }
 
 
+class _OpResultWithChanges:
+    """Enveloppe compatible ResultWithChanges pour aqt.operations.CollectionOp."""
+
+    def __init__(self, changes: Any, payload: Any):
+        self.changes = changes
+        self.payload = payload
+
+
+def _make_op_changes(source: Any = None, *, study_queues: bool = True) -> Any:
+    """Retourne un OpChanges valide pour CollectionOp / on_op_finished."""
+    try:
+        from anki.collection import OpChanges
+    except Exception:
+        from anki.collection_pb2 import OpChanges  # type: ignore
+
+    if isinstance(source, OpChanges):
+        return source
+    if source is not None and hasattr(source, "changes"):
+        return source.changes
+    return OpChanges(study_queues=study_queues)
+
+
 def unsuspend_and_rebuild_gui(parent_mw, did: int, cids: List[int], label: str):
     """Dé-suspend les cartes et reconstruit le paquet filtré via CollectionOp sécurisé."""
     if not cids:
@@ -522,11 +712,54 @@ def unsuspend_and_rebuild_gui(parent_mw, did: int, cids: List[int], label: str):
 
     def op(col):
         col.sched.unsuspend_cards(cids)
-        return col.sched.rebuild_filtered_deck(did)
+        res = col.sched.rebuild_filtered_deck(did)
+        if load_filtered_decks_settings().get("order") == ORDER_SMART_SORT:
+            apply_smart_sort_to_filtered_deck(col, did)
+        return res
 
     def on_success(res):
         cnt = getattr(res, "count", 0)
         tooltip(f"{len(cids)} carte(s) dé-suspendue(s) ({cnt} carte(s) allouées au paquet).")
+        if getattr(parent_mw, "overview", None):
+            parent_mw.overview.refresh()
+        else:
+            parent_mw.reset()
+
+    CollectionOp(parent=parent_mw, op=op).success(on_success).run_in_background()
+
+
+def _format_tier_summary(breakdown: Optional[Dict[int, int]]) -> str:
+    """Formate de façon concise la répartition des 4 paliers Scaffolding."""
+    if not breakdown:
+        return ""
+    return (
+        f"Sommaire {breakdown.get(0, 0)} · Sémio {breakdown.get(1, 0)} · "
+        f"Examens {breakdown.get(2, 0)} · Thérap. {breakdown.get(3, 0)}"
+    )
+
+
+def smart_sort_deck_gui(parent_mw, did: int):
+    """Applique le Tri intelligent (sans Learn Now) aux cartes du paquet filtré via CollectionOp."""
+    if not parent_mw or not getattr(parent_mw, "col", None) or not did:
+        return
+
+    from aqt.operations import CollectionOp
+
+    def op(col):
+        data = execute_smart_sort_deck_sync(col, did)
+        return _OpResultWithChanges(
+            _make_op_changes(study_queues=bool(data.get("sorted_count", 0))),
+            data,
+        )
+
+    def on_success(res: Any):
+        data = res.payload if isinstance(res, _OpResultWithChanges) else res
+        cnt = int(data.get("sorted_count", 0))
+        if cnt == 0:
+            tooltip("Aucune carte réordonnable dans ce paquet filtré.")
+        else:
+            summary = _format_tier_summary(data.get("tier_breakdown"))
+            tooltip(f"{cnt} carte(s) triée(s) ({summary})." if summary else f"{cnt} carte(s) triée(s).")
         if getattr(parent_mw, "overview", None):
             parent_mw.overview.refresh()
         else:
@@ -544,11 +777,13 @@ def scaffold_and_learn_now_gui(parent_mw, did: int, cids: List[int]):
     from aqt.operations import CollectionOp
 
     def op(col):
-        return execute_scaffold_and_learn_now_sync(col, did, cids)
+        data = execute_scaffold_and_learn_now_sync(col, did, cids)
+        return _OpResultWithChanges(_make_op_changes(study_queues=True), data)
 
-    def on_success(res: Dict[str, int]):
-        ln_cnt = res.get("learn_now_count", 0)
-        reb_cnt = res.get("rebuilt_count", 0)
+    def on_success(res: Any):
+        data = res.payload if isinstance(res, _OpResultWithChanges) else res
+        ln_cnt = data.get("learn_now_count", 0)
+        reb_cnt = data.get("rebuilt_count", 0)
         tooltip(f"{ln_cnt} carte(s) triée(s) et placée(s) en Learn Now ({reb_cnt} dans le paquet).")
         if getattr(parent_mw, "overview", None):
             parent_mw.overview.refresh()
@@ -583,10 +818,44 @@ def handle_overview_action(overview: Optional[Overview], action: str) -> None:
     if not target_mw or not getattr(target_mw, "col", None):
         return
 
+    if action.startswith("set_sort_items:"):
+        mode = action.split(":", 1)[1]
+        if mode not in VALID_ITEM_SORT_MODES:
+            return
+        settings = load_filtered_decks_settings()
+        settings["item_sort_mode"] = mode
+        settings["sort_items_by_cards"] = (mode != ITEM_SORT_NUMBER)
+        save_filtered_decks_settings(settings)
+        tooltip(f"Tri des items : {_ITEM_SORT_LABELS.get(mode, mode)}.")
+        if getattr(target_mw, "state", "") == "overview" and getattr(target_mw, "overview", None):
+            target_mw.overview.refresh()
+        else:
+            target_mw.reset()
+        return
+
     if action == "toggle_sort_items":
-        new_val = _toggle_setting_flag("sort_items_by_cards", default=False)
-        msg = "Tri des items : du plus rempli au plus vide." if new_val else "Tri des items : par numéro."
-        tooltip(msg)
+        settings = load_filtered_decks_settings()
+        cur_mode = resolve_item_sort_mode(settings)
+        idx = VALID_ITEM_SORT_MODES.index(cur_mode) if cur_mode in VALID_ITEM_SORT_MODES else 0
+        next_mode = VALID_ITEM_SORT_MODES[(idx + 1) % len(VALID_ITEM_SORT_MODES)]
+        settings["item_sort_mode"] = next_mode
+        settings["sort_items_by_cards"] = (next_mode != ITEM_SORT_NUMBER)
+        save_filtered_decks_settings(settings)
+        tooltip(f"Tri des items : {_ITEM_SORT_LABELS.get(next_mode, next_mode)}.")
+        if getattr(target_mw, "state", "") == "overview" and getattr(target_mw, "overview", None):
+            target_mw.overview.refresh()
+        else:
+            target_mw.reset()
+        return
+
+    if action.startswith("set_ordered_mindmap_mode:"):
+        mode = action.split(":", 1)[1]
+        if mode not in VALID_ORDERED_MINDMAP_MODES:
+            return
+        settings = load_filtered_decks_settings()
+        settings["ordered_mindmap_mode"] = mode
+        save_filtered_decks_settings(settings)
+        tooltip(f"{_ORDERED_MINDMAP_LABELS.get(mode, mode)}.")
         if getattr(target_mw, "state", "") == "overview" and getattr(target_mw, "overview", None):
             target_mw.overview.refresh()
         else:
@@ -609,6 +878,27 @@ def handle_overview_action(overview: Optional[Overview], action: str) -> None:
         )
         if getattr(target_mw, "overview", None):
             target_mw.overview.refresh()
+        return
+
+    if action == "toggle_smart_sort_order":
+        settings = load_filtered_decks_settings()
+        cur_order = settings.get("order", "inherit")
+        if cur_order == ORDER_SMART_SORT:
+            prev_order = settings.get("previous_non_smart_order")
+            if prev_order is None or prev_order == ORDER_SMART_SORT:
+                prev_order = "inherit"
+            settings["order"] = prev_order
+            save_filtered_decks_settings(settings)
+            tooltip("Tri intelligent désactivé (ordre précédent rétabli).")
+        else:
+            settings["previous_non_smart_order"] = cur_order
+            settings["order"] = ORDER_SMART_SORT
+            save_filtered_decks_settings(settings)
+            tooltip("Tri intelligent activé (Sommaire → Sémiologie → Examens → Thérapeutique).")
+        if getattr(target_mw, "overview", None):
+            target_mw.overview.refresh()
+        else:
+            target_mw.reset()
         return
 
     if action == "ordered_skip_item":
@@ -666,12 +956,35 @@ def handle_overview_action(overview: Optional[Overview], action: str) -> None:
             return
         unsuspend_and_rebuild_gui(target_mw, did, cids, label="Item complet")
 
+    elif action == "smart_sort_deck":
+        smart_sort_deck_gui(target_mw, did)
+
     elif action == "scaffold_learn_now":
         cids = get_new_active_cids(col, q_browser, did)
         if not cids:
             tooltip("Aucune carte nouvelle active à trier pour cet item.")
             return
         scaffold_and_learn_now_gui(target_mw, did, cids)
+
+
+_OVERVIEW_LEAF_STATS_CACHE: Dict[Tuple[int, int, bool, bool], Tuple[float, Tuple[int, int, int, int]]] = {}
+_OVERVIEW_LEAF_STATS_TTL_SEC: float = 2.0
+
+
+def invalidate_overview_caches(*_args, **_kwargs) -> None:
+    """Invalide les caches Overview et pools de cartes."""
+    _OVERVIEW_LEAF_STATS_CACHE.clear()
+    invalidate_filtered_decks_cache()
+
+
+def _on_operation_invalidate_caches(changes: Any, _handler: Any) -> None:
+    if (
+        getattr(changes, "card", False)
+        or getattr(changes, "note", False)
+        or getattr(changes, "deck", False)
+        or getattr(changes, "study_queues", False)
+    ):
+        invalidate_overview_caches()
 
 
 def on_overview_will_render_content(overview: Overview, content: OverviewContent) -> None:
@@ -686,14 +999,17 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
         if is_edn_root_filtered_deck(deck):
             settings = load_filtered_decks_settings()
             vis = get_quick_actions_visibility(settings)
-            sort_by_cards = bool(settings.get("sort_items_by_cards", False))
+            sort_mode = resolve_item_sort_mode(settings)
+            sort_by_cards = (sort_mode != ITEM_SORT_NUMBER)
             notify_enabled = bool(settings.get("ordered_notify_item_change", True))
             ignore_subdecks = bool(settings.get("ordered_ignore_subdecks", True))
+            use_smart_sort = (settings.get("order") == ORDER_SMART_SORT)
             leaves = get_root_ordered_leaf_decks(
                 col,
                 deck["name"],
-                sort_by_cards=sort_by_cards,
                 ignore_subdecks=ignore_subdecks,
+                sort_mode=sort_mode,
+                compute_ratios=False,
             )
             active_subjects = len({d["subject_short"] for d in leaves})
             active_items = len({d.get("item_key", d["short_label"]) for d in leaves})
@@ -706,6 +1022,10 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
                 sort_by_cards=sort_by_cards,
                 ignore_subdecks=ignore_subdecks,
                 visibility=vis,
+                use_smart_sort=use_smart_sort,
+                sort_mode=sort_mode,
+                mindmap_mode=settings.get("ordered_mindmap_mode", ORDERED_MINDMAP_OFF),
+                mindmap_available=is_mindmap_addon_installed(),
             )
             if panel_html:
                 content.table += panel_html
@@ -714,9 +1034,16 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
         if is_edn_subject_deck(deck):
             settings = load_filtered_decks_settings()
             vis = get_quick_actions_visibility(settings)
-            sort_by_cards = bool(settings.get("sort_items_by_cards", False))
+            sort_mode = resolve_item_sort_mode(settings)
+            sort_by_cards = (sort_mode != ITEM_SORT_NUMBER)
             notify_enabled = bool(settings.get("ordered_notify_item_change", True))
-            leaves = get_subject_ordered_leaf_decks(col, deck["name"], sort_by_cards=sort_by_cards)
+            use_smart_sort = (settings.get("order") == ORDER_SMART_SORT)
+            leaves = get_subject_ordered_leaf_decks(
+                col,
+                deck["name"],
+                sort_mode=sort_mode,
+                compute_ratios=False,
+            )
             active_items = len({d.get("item_key", d["short_label"]) for d in leaves})
             total_cards = sum(d["count"] for d in leaves)
             panel_html = render_subject_action_panel(
@@ -725,6 +1052,10 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
                 notify_enabled=notify_enabled,
                 sort_by_cards=sort_by_cards,
                 visibility=vis,
+                use_smart_sort=use_smart_sort,
+                sort_mode=sort_mode,
+                mindmap_mode=settings.get("ordered_mindmap_mode", ORDERED_MINDMAP_OFF),
+                mindmap_available=is_mindmap_addon_installed(),
             )
             if panel_html:
                 content.table += panel_html
@@ -739,9 +1070,22 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
 
         settings = load_filtered_decks_settings()
         vis = get_quick_actions_visibility(settings)
-        q_browser, q_a, q_all = queries
-        count_a, count_all = get_suspended_counts(col, q_a, q_all)
-        count_new = len(get_new_active_cids(col, q_browser, deck["id"]))
+        need_susp = bool(vis.get("unsuspend_a", True) or vis.get("unsuspend_all", True))
+        need_new = bool(vis.get("scaffold_learn_now", True))
+        cache_key = (id(col), int(deck["id"]), need_susp, need_new)
+        now = time.monotonic()
+        cached = _OVERVIEW_LEAF_STATS_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _OVERVIEW_LEAF_STATS_TTL_SEC:
+            count_a, count_all, count_new, count_deck_cards = cached[1]
+        else:
+            q_browser, q_a, q_all = queries
+            count_a, count_all = get_suspended_counts(col, q_a, q_all) if need_susp else (0, 0)
+            count_new = len(get_new_active_cids(col, q_browser, deck["id"])) if need_new else 0
+            count_deck_cards = get_filtered_deck_card_count(col, deck["id"])
+            _OVERVIEW_LEAF_STATS_CACHE[cache_key] = (
+                now,
+                (count_a, count_all, count_new, count_deck_cards),
+            )
 
         resume_info = None
         try:
@@ -756,6 +1100,7 @@ def on_overview_will_render_content(overview: Overview, content: OverviewContent
             count_new=count_new,
             resume_info=resume_info,
             visibility=vis,
+            count_deck_cards=count_deck_cards,
         )
         if panel_html:
             content.table += panel_html
@@ -769,6 +1114,7 @@ def on_webview_did_receive_js_message(handled: Tuple[bool, Any], message: str, c
         return handled
 
     action = message.split(":", 1)[1]
+    invalidate_overview_caches()
 
     try:
         if isinstance(context, Overview):
@@ -837,40 +1183,214 @@ def setup_overview_render_page_wrapper() -> None:
     log("Wrapper Overview._renderPage installé pour paquets filtrés EDN.")
 
 
+_REBUILD_WRAPPED = False
+
+
+def setup_overview_rebuild_wrapper() -> None:
+    """
+    Réapplique automatiquement le Tri intelligent après un clic sur le bouton natif
+    « Reconstruire » d'Anki lorsqu'un paquet filtré EDN utilise le mode ORDER_SMART_SORT.
+    """
+    global _REBUILD_WRAPPED
+    if _REBUILD_WRAPPED:
+        return
+
+    orig_rebuild = Overview.rebuild_current_filtered_deck
+
+    def wrapped_rebuild(self: Overview) -> None:
+        try:
+            col = self.mw.col if self.mw else None
+            deck = col.decks.current() if col else None
+            if (
+                is_edn_filtered_deck(deck)
+                and load_filtered_decks_settings().get("order") == ORDER_SMART_SORT
+            ):
+                from aqt.operations import CollectionOp
+                did = int(deck["id"])
+
+                def op(target_col):
+                    res = target_col.sched.rebuild_filtered_deck(did)
+                    sr = apply_smart_sort_to_filtered_deck(target_col, did)
+                    return _OpResultWithChanges(_make_op_changes(res, study_queues=True), (res, sr))
+
+                def on_success(result):
+                    payload = result.payload if isinstance(result, _OpResultWithChanges) else result
+                    _res, sr = payload
+                    cnt = int(sr.get("sorted_count", 0))
+                    if cnt > 0:
+                        summary = _format_tier_summary(sr.get("tier_breakdown"))
+                        tooltip(
+                            f"Paquet reconstruit et trié ({cnt} carte(s) — {summary})."
+                            if summary
+                            else f"Paquet reconstruit et trié ({cnt} carte(s))."
+                        )
+                    if getattr(self.mw, "overview", None):
+                        self.mw.overview.refresh()
+                    else:
+                        self.mw.reset()
+
+                CollectionOp(parent=self.mw, op=op).success(on_success).run_in_background()
+                return
+        except Exception as e:
+            log_error(f"Erreur wrapper rebuild_current_filtered_deck EDN: {e}")
+
+        return orig_rebuild(self)
+
+    Overview.rebuild_current_filtered_deck = wrapped_rebuild
+    _REBUILD_WRAPPED = True
+    log("Wrapper Overview.rebuild_current_filtered_deck installé pour paquets filtrés EDN.")
+
+
 # ── Tri des items dans le DeckBrowser principal d'Anki ──
 
-def get_sorted_deck_node_children(node: Any, is_under_edn_root: bool, sort_by_cards: bool) -> List[Any]:
+def _node_due_count(node: Any) -> int:
+    """Retourne le nombre total de cartes dues/nouvelles d'un nœud DeckTree."""
+    return (
+        int(getattr(node, "new_count", 0))
+        + int(getattr(node, "learn_count", 0))
+        + int(getattr(node, "review_count", 0))
+    )
+
+
+def compute_deck_tree_ratio_map(col, root_node: Any, sort_mode: str) -> Dict[int, float]:
     """
-    Retourne la liste des enfants d'un DeckTreeNode, triée par nombre décroissant
-    de cartes restantes (du plus rempli en haut au plus vide en bas) lorsque `sort_by_cards`
-    est actif sous la racine EDN - Paquets Filtrés (niveau >= 2 : matières et items).
+    Calcule en une passe le ratio `{deck_id: ratio}` pour les nœuds sous `root_node`
+    selon `sort_mode` (`ratio_unsuspended` ou `ratio_total`).
+    """
+    if col is None or root_node is None:
+        return {}
+    if sort_mode not in (ITEM_SORT_RATIO_UNSUSPENDED, ITEM_SORT_RATIO_TOTAL):
+        return {}
+
+    relevant_dids: List[int] = []
+    seen_dids: set = set()
+
+    def _collect_relevant(node: Any) -> None:
+        children = list(getattr(node, "children", []))
+        if not children:
+            did = int(getattr(node, "deck_id", 0))
+            if did and _node_due_count(node) > 0 and did not in seen_dids:
+                seen_dids.add(did)
+                relevant_dids.append(did)
+            return
+
+        # Si ce nœud est un parent direct de feuilles (item avec sous-parties) et qu'il a des cartes dues,
+        # inclure toutes ses feuilles sœurs pour que le dénominateur reflète l'item complet.
+        leaf_children = [ch for ch in children if not getattr(ch, "children", [])]
+        if leaf_children and len(leaf_children) == len(children):
+            parent_due = sum(_node_due_count(ch) for ch in leaf_children)
+            if parent_due > 0:
+                for ch in leaf_children:
+                    did = int(getattr(ch, "deck_id", 0))
+                    if did and did not in seen_dids:
+                        seen_dids.add(did)
+                        relevant_dids.append(did)
+            return
+
+        for ch in children:
+            _collect_relevant(ch)
+
+    _collect_relevant(root_node)
+    if not relevant_dids:
+        return {}
+
+    pools = get_filtered_decks_card_pools(col, relevant_dids)
+    ratio_map: Dict[int, float] = {}
+
+    def _agg(node: Any) -> Tuple[int, set, set]:
+        children = list(getattr(node, "children", []))
+        did = int(getattr(node, "deck_id", 0))
+        if not children:
+            due = _node_due_count(node)
+            t_set, u_set = pools.get(did, (set(), set()))
+            denom = (
+                max(len(u_set), due)
+                if sort_mode == ITEM_SORT_RATIO_UNSUSPENDED
+                else max(len(t_set), due)
+            )
+            if did:
+                ratio_map[did] = compute_weighted_due_ratio(due, denom)
+            return due, set(t_set), set(u_set)
+
+        sum_due = 0
+        union_total: set = set()
+        union_unsusp: set = set()
+        for ch in children:
+            ch_due, ch_t, ch_u = _agg(ch)
+            sum_due += ch_due
+            if ch_due > 0 or did in seen_dids or any(
+                int(getattr(sub, "deck_id", 0)) in seen_dids for sub in children
+            ):
+                union_total.update(ch_t)
+                union_unsusp.update(ch_u)
+
+        denom = (
+            max(len(union_unsusp), sum_due)
+            if sort_mode == ITEM_SORT_RATIO_UNSUSPENDED
+            else max(len(union_total), sum_due)
+        )
+        if did:
+            ratio_map[did] = compute_weighted_due_ratio(sum_due, denom)
+        return sum_due, union_total, union_unsusp
+
+    _agg(root_node)
+    return ratio_map
+
+
+def get_sorted_deck_node_children(
+    node: Any,
+    is_under_edn_root: bool,
+    sort_by_cards: bool = False,
+    sort_mode: Optional[str] = None,
+    ratio_map: Optional[Dict[int, float]] = None,
+) -> List[Any]:
+    """
+    Retourne la liste des enfants d'un DeckTreeNode, triée selon `sort_mode`
+    (ou `sort_by_cards` pour rétrocompatibilité) sous la racine EDN - Paquets Filtrés.
     """
     children = list(getattr(node, "children", []))
     node_level = int(getattr(node, "level", 0))
-    if sort_by_cards and is_under_edn_root and node_level >= 1:
+    effective_mode = resolve_item_sort_mode(sort_by_cards=sort_by_cards, sort_mode=sort_mode)
+
+    if effective_mode == ITEM_SORT_NUMBER or not is_under_edn_root or node_level < 1:
+        return children
+
+    if effective_mode in (ITEM_SORT_RATIO_UNSUSPENDED, ITEM_SORT_RATIO_TOTAL):
+        rmap = ratio_map or {}
         if node_level >= 3:
             children.sort(
                 key=lambda c: (
                     0 if _is_generalites_label(str(getattr(c, "name", ""))) else 1,
-                    -(
-                        int(getattr(c, "new_count", 0))
-                        + int(getattr(c, "learn_count", 0))
-                        + int(getattr(c, "review_count", 0))
-                    ),
+                    -rmap.get(int(getattr(c, "deck_id", 0)), 0.0),
+                    -_node_due_count(c),
                     str(getattr(c, "name", "")).lower(),
                 )
             )
         else:
             children.sort(
                 key=lambda c: (
-                    -(
-                        int(getattr(c, "new_count", 0))
-                        + int(getattr(c, "learn_count", 0))
-                        + int(getattr(c, "review_count", 0))
-                    ),
+                    -rmap.get(int(getattr(c, "deck_id", 0)), 0.0),
+                    -_node_due_count(c),
                     str(getattr(c, "name", "")).lower(),
                 )
             )
+        return children
+
+    if node_level >= 3:
+        children.sort(
+            key=lambda c: (
+                0 if _is_generalites_label(str(getattr(c, "name", ""))) else 1,
+                -_node_due_count(c),
+                str(getattr(c, "name", "")).lower(),
+            )
+        )
+    else:
+        children.sort(
+            key=lambda c: (
+                -_node_due_count(c),
+                str(getattr(c, "name", "")).lower(),
+            )
+        )
     return children
 
 
@@ -879,29 +1399,32 @@ _DECK_BROWSER_SORT_BTN_ID = "edn-deckbrowser-sort-toggle"
 
 
 def _render_deck_browser_sort_button(stats_html: str) -> str:
-    """Injecte de façon idempotente un bouton discret de bascule de tri sur l'écran d'accueil."""
+    """Injecte de façon idempotente un sélecteur discret de tri sur l'écran d'accueil."""
     if _DECK_BROWSER_SORT_BTN_ID in (stats_html or ""):
         return stats_html or ""
 
     settings = load_filtered_decks_settings()
-    sort_by_cards = bool(settings.get("sort_items_by_cards", False))
-    label = "Tri paquets EDN : Cartes ↓" if sort_by_cards else "Tri paquets EDN : Numéro"
+    sort_mode = resolve_item_sort_mode(settings)
+    options_html = "".join(
+        f'<option value="{m}"{" selected=\"selected\"" if m == sort_mode else ""}>'
+        f'Tri paquets EDN : {html.escape(_ITEM_SORT_LABELS.get(m, m))}</option>'
+        for m in VALID_ITEM_SORT_MODES
+    )
 
     btn_html = f"""
 <div id="{_DECK_BROWSER_SORT_BTN_ID}" style="margin: 6px auto 8px auto; text-align: center;">
-  <button type="button"
-          onclick="pycmd('edn_action:toggle_sort_items'); return false;"
-          title="Trier les items sous EDN - Paquets Filtrés du plus rempli au plus vide (ou par numéro)"
-          style="cursor: pointer; padding: 5px 12px; border-radius: 5px; border: 1px solid var(--border, #c4c4c4); background: var(--button-bg, #fcfcfc); color: var(--fg, inherit); font-size: 12px; font-weight: 500; font-family: inherit;">
-    {label}
-  </button>
+  <select onchange="pycmd('edn_action:set_sort_items:' + this.value); return false;"
+          title="Choisir le critère de tri des items sous EDN - Paquets Filtrés"
+          style="cursor: pointer; padding: 5px 10px; border-radius: 5px; border: 1px solid var(--border, #c4c4c4); background: var(--button-bg, #fcfcfc); color: var(--fg, inherit); font-size: 12px; font-weight: 500; font-family: inherit;">
+    {options_html}
+  </select>
 </div>
 """
     return f"{btn_html}{stats_html or ''}"
 
 
 def _on_deck_browser_will_render_sort_btn(deck_browser: Any, content: Any) -> None:
-    """Affiche le bouton de tri sur le DeckBrowser uniquement si des paquets filtrés EDN existent."""
+    """Affiche le sélecteur de tri sur le DeckBrowser uniquement si des paquets filtrés EDN existent."""
     try:
         if not get_edn_filtered_deck_ids():
             return
@@ -914,7 +1437,7 @@ def _on_deck_browser_will_render_sort_btn(deck_browser: Any, content: Any) -> No
 def setup_deck_browser_sort_hooks() -> None:
     """
     Enveloppe DeckBrowser._render_deck_node pour trier les items sous
-    'EDN - Paquets Filtrés::<Matière>' par nombre de cartes décroissant sans muter les nœuds protobuf.
+    'EDN - Paquets Filtrés::<Matière>' selon le critère actif sans muter les nœuds protobuf.
     """
     global _DECK_BROWSER_SORT_WRAPPED
     if _DECK_BROWSER_SORT_WRAPPED:
@@ -922,30 +1445,56 @@ def setup_deck_browser_sort_hooks() -> None:
 
     try:
         from aqt.deckbrowser import DeckBrowser
-        orig_render_node = DeckBrowser._render_deck_node
+        orig_render_node = getattr(DeckBrowser, "_render_deck_node", None)
+        if not callable(orig_render_node):
+            return
 
         def wrapped_render_node(self: DeckBrowser, node: Any, ctx: Any) -> str:
-            try:
-                settings = load_filtered_decks_settings()
-                sort_by_cards = bool(settings.get("sort_items_by_cards", False))
-            except Exception:
-                sort_by_cards = False
-
             node_name = str(getattr(node, "name", ""))
             node_level = int(getattr(node, "level", 0))
             in_edn_tree = getattr(ctx, "_edn_in_filtered_tree", False)
+            prev_mode = getattr(ctx, "_edn_item_sort_mode", None)
+            prev_ratio_map = getattr(ctx, "_edn_ratio_map", None)
+
+            sort_mode = prev_mode
+            ratio_map = prev_ratio_map
+
             if node_level == 1:
                 in_edn_tree = (node_name == ROOT_DECK_NAME)
+                if in_edn_tree:
+                    try:
+                        settings = load_filtered_decks_settings()
+                        sort_mode = resolve_item_sort_mode(settings)
+                    except Exception:
+                        sort_mode = ITEM_SORT_NUMBER
+                    if sort_mode in (ITEM_SORT_RATIO_UNSUSPENDED, ITEM_SORT_RATIO_TOTAL):
+                        col = getattr(getattr(self, "mw", None), "col", None)
+                        ratio_map = compute_deck_tree_ratio_map(col, node, sort_mode)
+                    else:
+                        ratio_map = None
+                else:
+                    sort_mode = ITEM_SORT_NUMBER
+                    ratio_map = None
+            elif sort_mode is None:
+                try:
+                    settings = load_filtered_decks_settings()
+                    sort_mode = resolve_item_sort_mode(settings)
+                except Exception:
+                    sort_mode = ITEM_SORT_NUMBER
 
-            if not sort_by_cards or not in_edn_tree:
+            if not in_edn_tree or sort_mode == ITEM_SORT_NUMBER:
                 prev_flag = getattr(ctx, "_edn_in_filtered_tree", False)
                 ctx._edn_in_filtered_tree = in_edn_tree
+                ctx._edn_item_sort_mode = sort_mode
+                ctx._edn_ratio_map = ratio_map
                 try:
                     return orig_render_node(self, node, ctx)
                 finally:
                     ctx._edn_in_filtered_tree = prev_flag
+                    ctx._edn_item_sort_mode = prev_mode
+                    ctx._edn_ratio_map = prev_ratio_map
 
-            # Rendu identique au natif mais avec les enfants triés par cartes décroissantes
+            # Rendu identique au natif mais avec les enfants triés selon sort_mode
             prefix = "+" if node.collapsed else "−"
             indent_str = "&nbsp;" * 6 * (node_level - 1)
             klass = "deck current" if node.deck_id == ctx.current_deck_id else "deck"
@@ -989,16 +1538,27 @@ def setup_deck_browser_sort_hooks() -> None:
             if not node.collapsed:
                 prev_flag = getattr(ctx, "_edn_in_filtered_tree", False)
                 ctx._edn_in_filtered_tree = in_edn_tree
+                ctx._edn_item_sort_mode = sort_mode
+                ctx._edn_ratio_map = ratio_map
                 try:
-                    sorted_children = get_sorted_deck_node_children(node, in_edn_tree, sort_by_cards)
+                    sorted_children = get_sorted_deck_node_children(
+                        node,
+                        in_edn_tree,
+                        sort_mode=sort_mode,
+                        ratio_map=ratio_map,
+                    )
                     for child in sorted_children:
                         buf += self._render_deck_node(child, ctx)
                 finally:
                     ctx._edn_in_filtered_tree = prev_flag
+                    ctx._edn_item_sort_mode = prev_mode
+                    ctx._edn_ratio_map = prev_ratio_map
             return buf
 
         DeckBrowser._render_deck_node = wrapped_render_node
-        gui_hooks.deck_browser_will_render_content.append(_on_deck_browser_will_render_sort_btn)
+        hook = getattr(gui_hooks, "deck_browser_will_render_content", None)
+        if hook is not None and callable(getattr(hook, "append", None)):
+            hook.append(_on_deck_browser_will_render_sort_btn)
         _DECK_BROWSER_SORT_WRAPPED = True
         log("Hooks de tri DeckBrowser EDN installés.")
     except Exception as e:
@@ -1175,6 +1735,7 @@ def on_deck_browser_will_show_options_menu(menu: Any, did: int) -> None:
                 q_browser, q_a, q_all = queries
                 count_a, count_all = get_suspended_counts(col, q_a, q_all)
                 new_cids = get_new_active_cids(col, q_browser, did)
+                deck_cards_count = get_filtered_deck_card_count(col, did)
 
                 _add_menu_action(
                     sub,
@@ -1192,6 +1753,12 @@ def on_deck_browser_will_show_options_menu(menu: Any, did: int) -> None:
                     f"Dé-suspendre tout ({count_all})",
                     lambda m=mw, d=did, q=q_all: unsuspend_and_rebuild_gui(m, d, m.col.find_cards(q), label="Item complet"),
                     enabled=(count_all > 0),
+                )
+                _add_menu_action(
+                    sub,
+                    f"Tri intelligent ({deck_cards_count})",
+                    lambda m=mw, d=did: smart_sort_deck_gui(m, d),
+                    enabled=(deck_cards_count > 0),
                 )
                 _add_menu_action(
                     sub,
@@ -1233,7 +1800,16 @@ def init_filtered_deck_actions() -> None:
         gui_hooks.overview_will_render_content.append(on_overview_will_render_content)
         gui_hooks.webview_did_receive_js_message.append(on_webview_did_receive_js_message)
         gui_hooks.deck_browser_will_show_options_menu.append(on_deck_browser_will_show_options_menu)
+        if mw is not None and not getattr(mw, "_edn_filtered_cache_hooks_registered", False):
+            mw._edn_filtered_cache_hooks_registered = True
+            if hasattr(gui_hooks, "operation_did_execute"):
+                gui_hooks.operation_did_execute.append(_on_operation_invalidate_caches)
+            if hasattr(gui_hooks, "sync_did_finish"):
+                gui_hooks.sync_did_finish.append(invalidate_overview_caches)
+            if hasattr(gui_hooks, "profile_will_close"):
+                gui_hooks.profile_will_close.append(invalidate_overview_caches)
         setup_overview_render_page_wrapper()
+        setup_overview_rebuild_wrapper()
         setup_deck_browser_sort_hooks()
         try:
             from .ordered_subject_session import init_ordered_subject_session_hooks

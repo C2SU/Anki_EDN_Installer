@@ -94,6 +94,7 @@
 :caré:,☐
 :cent:,¢
 :chi:,χ
+:chir:,χ
 :cubert:,∛
 :cup:,∪
 :dagger:,†
@@ -108,7 +109,7 @@
 :durant:,↔
 :début:,≫
 :else:,¬
-:emptyset:,∅
+:emptyset:,Ø
 :epsilon:,ε
 :equiv:,≡
 :eta:,η
@@ -128,7 +129,7 @@
 :infty:,∞
 :integral:,∫
 :iota:,ι
-:jamais:,∅
+:jamais:,Ø
 :kappa:,κ
 :lambda:,λ
 :leq:,≤

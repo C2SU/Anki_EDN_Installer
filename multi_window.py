@@ -138,8 +138,14 @@ if not getattr(DialogManager, "_multi_window_patched", False):
                 install_editcurrent_escape_shortcut(instance)
                 if hasattr(instance, "editor"):
                     from aqt.qt import QTimer
-                    QTimer.singleShot(150, lambda: refocus_editor_field(instance.editor, 0))
-                    QTimer.singleShot(350, lambda: refocus_editor_field(instance.editor, 0))
+                    def _safe_refocus(win=instance):
+                        try:
+                            if win is not None and not sip.isdeleted(win) and getattr(win, "editor", None) is not None:
+                                refocus_editor_field(win.editor, 0)
+                        except Exception:
+                            pass
+                    QTimer.singleShot(150, _safe_refocus)
+                    QTimer.singleShot(350, _safe_refocus)
             except Exception:
                 pass
         return instance
@@ -203,7 +209,11 @@ if not getattr(DialogManager, "_multi_window_patched", False):
                 return
             onsuccess_called = True
             if callable(onsuccess):
-                onsuccess()
+                try:
+                    from aqt.qt import QTimer
+                    QTimer.singleShot(0, onsuccess)
+                except Exception:
+                    onsuccess()
 
         def callback():
             """Call onsuccess if all window (except main) are closed."""
@@ -241,5 +251,5 @@ if not getattr(DialogManager, "_multi_window_patched", False):
                     entry[1] = None
         if onsuccess_called:
             return None
-        return old_closeAll(self, safe_onsuccess)
+        return old_closeAll(self, callback)
     DialogManager.closeAll = closeAll

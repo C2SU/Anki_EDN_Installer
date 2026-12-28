@@ -936,10 +936,37 @@ def search_edn_items(items: List[EdnItemEntry], query: str) -> List[EdnItemEntry
 # TRI SCAFFOLDING NATIF & DEBLOCAGE DES CARTES
 # ─────────────────────────────────────────────────────────────────────────────
 
+def build_scaffolding_context(col) -> Dict[str, Any]:
+    """
+    Précalcule le contexte partagé pour le tri pédagogique « Scaffolding »
+    (noms des types de notes, liens Main / Hubs et poids Anki_Smart_Queue).
+    Permet de trier rapidement un grand nombre de paquets filtrés sans recalcul SQL global.
+    """
+    notetype_names: Dict[int, str] = {}
+    main_targets: Set[int] = set()
+    outgoing_counts: Dict[int, int] = {}
+    if col is not None:
+        try:
+            for m in col.models.all():
+                notetype_names[int(m["id"])] = str(m.get("name", ""))
+        except Exception:
+            pass
+        main_targets, outgoing_counts = _build_main_and_outgoing_index(col)
+    weights, avgs = _load_smart_queue_weights()
+    return {
+        "notetype_names": notetype_names,
+        "main_targets": main_targets,
+        "outgoing_counts": outgoing_counts,
+        "weights": weights,
+        "avgs": avgs,
+    }
+
+
 def compute_scaffolding_order(
     col,
     cids: List[int],
     item_entry: Optional[EdnItemEntry] = None,
+    scaffolding_context: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[int], Dict[int, int]]:
     """
     Calcule l'ordre pédagogique « Scaffolding » sur une liste de card_ids :
@@ -962,40 +989,43 @@ def compute_scaffolding_order(
             missing_cids.append(cid)
 
     if missing_cids and col is not None:
-        notetype_names = {}
-        try:
-            for m in col.models.all():
-                notetype_names[int(m["id"])] = str(m.get("name", ""))
-        except Exception:
-            pass
+        ctx = scaffolding_context if scaffolding_context is not None else build_scaffolding_context(col)
+        notetype_names = ctx.get("notetype_names", {})
+        main_targets = ctx.get("main_targets", set())
+        outgoing_counts = ctx.get("outgoing_counts", {})
+        weights = ctx.get("weights")
+        avgs = ctx.get("avgs")
 
-        main_targets, outgoing_counts = _build_main_and_outgoing_index(col)
-        weights, avgs = _load_smart_queue_weights()
-
-        placeholders = ",".join(str(int(c)) for c in missing_cids)
-        rows = col.db.all(f"""
-            SELECT c.id, c.nid, c.ord, c.type, c.queue, c.due, n.mid, n.tags, n.flds
-            FROM cards c
-            JOIN notes n ON c.nid = n.id
-            WHERE c.id IN ({placeholders})
-        """)
-        for cid, nid, card_ord, c_type, c_queue, c_due, mid, tags_str, flds_str in rows:
-            m_info = classify_edn_note(
-                flds_str=flds_str,
-                tags_str=tags_str,
-                notetype_name=notetype_names.get(mid, ""),
-                is_main_target=(nid in main_targets),
-                outgoing_links_count=outgoing_counts.get(nid, 0),
-                weights=weights,
-                avgs=avgs,
-            )
-            meta_map[cid] = {
-                **m_info,
-                "card_ord": card_ord,
-                "card_type": c_type,
-                "card_queue": c_queue,
-                "card_due": c_due,
-            }
+        note_meta_cache: Dict[int, Dict[str, Any]] = {}
+        batch_size = 500
+        for i in range(0, len(missing_cids), batch_size):
+            batch = missing_cids[i:i + batch_size]
+            placeholders = ",".join(str(int(c)) for c in batch)
+            rows = col.db.all(f"""
+                SELECT c.id, c.nid, c.ord, c.type, c.queue, c.due, n.mid, n.tags, n.flds
+                FROM cards c
+                JOIN notes n ON c.nid = n.id
+                WHERE c.id IN ({placeholders})
+            """)
+            for cid, nid, card_ord, c_type, c_queue, c_due, mid, tags_str, flds_str in rows:
+                if nid not in note_meta_cache:
+                    note_meta_cache[nid] = classify_edn_note(
+                        flds_str=flds_str,
+                        tags_str=tags_str,
+                        notetype_name=notetype_names.get(mid, ""),
+                        is_main_target=(nid in main_targets),
+                        outgoing_links_count=outgoing_counts.get(nid, 0),
+                        weights=weights,
+                        avgs=avgs,
+                    )
+                m_info = note_meta_cache[nid]
+                meta_map[cid] = {
+                    **m_info,
+                    "card_ord": card_ord,
+                    "card_type": c_type,
+                    "card_queue": c_queue,
+                    "card_due": c_due,
+                }
 
     rank_priority = {"A": 0, "B": 1, "other": 2}
 

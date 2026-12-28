@@ -6,6 +6,8 @@ Garantit l'étanchéité totale vis-à-vis d'AnkiCollab et la gestion rigoureuse
 import os
 import re
 import json
+import shlex
+import time
 import unicodedata
 from collections import defaultdict, Counter
 from typing import Dict, List, Optional, Tuple, Any, Callable
@@ -16,6 +18,74 @@ from aqt.utils import showInfo, showWarning, tooltip
 from .logger import log, log_error
 
 ROOT_DECK_NAME = "EDN - Paquets Filtrés"
+ORDER_SMART_SORT = "smart_sort"
+
+ITEM_SORT_NUMBER = "number"
+ITEM_SORT_CARDS_DESC = "cards_desc"
+ITEM_SORT_RATIO_UNSUSPENDED = "ratio_unsuspended"
+ITEM_SORT_RATIO_TOTAL = "ratio_total"
+VALID_ITEM_SORT_MODES = (
+    ITEM_SORT_NUMBER,
+    ITEM_SORT_CARDS_DESC,
+    ITEM_SORT_RATIO_UNSUSPENDED,
+    ITEM_SORT_RATIO_TOTAL,
+)
+
+ORDERED_MINDMAP_OFF = "off"
+ORDERED_MINDMAP_AFTER = "after"
+ORDERED_MINDMAP_BEFORE = "before"
+ORDERED_MINDMAP_BOTH = "both"
+VALID_ORDERED_MINDMAP_MODES = (
+    ORDERED_MINDMAP_OFF,
+    ORDERED_MINDMAP_AFTER,
+    ORDERED_MINDMAP_BEFORE,
+    ORDERED_MINDMAP_BOTH,
+)
+RATIO_SMOOTHING_PRIOR: float = 5.0
+
+
+def compute_weighted_due_ratio(
+    due: int,
+    pool_size: int,
+    prior_weight: float = RATIO_SMOOTHING_PRIOR,
+) -> float:
+    """
+    Calcule un score de proportion lissé (lissage de Laplace) `due / (pool_size + prior_weight)`.
+    Évite que les micro-items à 1/1 carte due (100%) ne passent devant les gros items en retard.
+    """
+    if due <= 0:
+        return 0.0
+    denom = max(int(pool_size), int(due)) + max(0.0, float(prior_weight))
+    if denom <= 0.0:
+        return 0.0
+    return float(due) / denom
+
+
+def resolve_item_sort_mode(
+    settings: Optional[Dict[str, Any]] = None,
+    sort_by_cards: Optional[bool] = None,
+    sort_mode: Optional[str] = None,
+) -> str:
+    """
+    Résout le mode de tri des items de manière rétrocompatible avec l'ancien booléen `sort_items_by_cards`.
+    """
+    if sort_mode is not None and sort_mode in VALID_ITEM_SORT_MODES:
+        return sort_mode
+    if sort_by_cards is not None:
+        return ITEM_SORT_CARDS_DESC if sort_by_cards else ITEM_SORT_NUMBER
+
+    cfg = settings if isinstance(settings, dict) else {}
+    mode = cfg.get("item_sort_mode")
+    legacy_bool = cfg.get("sort_items_by_cards")
+
+    if mode in VALID_ITEM_SORT_MODES:
+        if mode == ITEM_SORT_NUMBER and legacy_bool is True:
+            return ITEM_SORT_CARDS_DESC
+        if mode != ITEM_SORT_NUMBER and legacy_bool is False:
+            return ITEM_SORT_NUMBER
+        return mode
+
+    return ITEM_SORT_CARDS_DESC if legacy_bool else ITEM_SORT_NUMBER
 
 # Préfixes et mots-clés de tags à ignorer pour l'identification des spécialités
 IGNORED_TAG_PREFIXES = (
@@ -471,6 +541,9 @@ def resolve_filtered_order(order_opt: Any, col=None, edn_conf: Optional[Dict[str
         except Exception:
             fsrs_enabled = False
 
+    if order_opt == ORDER_SMART_SORT:
+        return 6
+
     if order_opt == "ease_desc":
         return 9 if fsrs_enabled else 3
 
@@ -488,6 +561,110 @@ def resolve_filtered_order(order_opt: Any, col=None, edn_conf: Optional[Dict[str
         if resolved == 9:
             return 3
     return resolved
+
+
+def apply_smart_sort_to_filtered_deck(
+    col,
+    did: int,
+    scaffolding_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Réordonne les cartes actuellement présentes dans un paquet filtré selon le tri
+    pédagogique « Scaffolding » (Sommaire -> Définitions & Sémiologie -> Examens
+    complémentaires -> Thérapeutique & Scores), sans altérer `odue` des cartes de révision.
+    """
+    empty_breakdown = {0: 0, 1: 0, 2: 0, 3: 0}
+    if col is None:
+        return {"sorted_count": 0, "sorted_cids": [], "tier_breakdown": empty_breakdown}
+
+    deck = col.decks.get(did, default=False)
+    if not deck or not deck.get("dyn", False):
+        return {"sorted_count": 0, "sorted_cids": [], "tier_breakdown": empty_breakdown}
+
+    rows = col.db.all(
+        "SELECT id, type, queue, due, odue, odid FROM cards WHERE did = ?",
+        int(did),
+    )
+    if not rows:
+        return {"sorted_count": 0, "sorted_cids": [], "tier_breakdown": empty_breakdown}
+
+    row_map = {
+        int(r[0]): (int(r[1]), int(r[2]), int(r[3]), int(r[4]), int(r[5]))
+        for r in rows
+    }
+
+    from .unlock_item import compute_scaffolding_order
+
+    sorted_cids, breakdown = compute_scaffolding_order(
+        col,
+        list(row_map.keys()),
+        scaffolding_context=scaffolding_context,
+    )
+    base_due = -max(100000, len(sorted_cids) + 1000)
+
+    cards_to_update = []
+    for idx, cid in enumerate(sorted_cids):
+        c_type, c_queue, c_due, c_odue, c_odid = row_map.get(cid, (None, None, None, None, 0))
+        if not c_odid:
+            continue
+        new_due = base_due + idx
+        if c_odue != 0:
+            card = col.get_card(cid)
+            card.due = new_due
+            cards_to_update.append(card)
+        elif c_type == 0:
+            # Anki v3 laisse odue=0 lorsqu'une nouvelle carte avait due=0 avant rebuild.
+            # Fixer odue=1 évite qu'un vidage ne laisse due=-100000 sur cette carte.
+            card = col.get_card(cid)
+            card.odue = 1
+            card.due = new_due
+            cards_to_update.append(card)
+        # Sinon (c_odue == 0 et c_type != 0, jour 0 d'une collection neuve) : ne pas toucher due.
+
+    if cards_to_update:
+        if hasattr(col, "update_cards"):
+            col.update_cards(cards_to_update)
+        else:
+            for card in cards_to_update:
+                col.update_card(card)
+
+    return {
+        "sorted_count": len(cards_to_update),
+        "sorted_cids": sorted_cids,
+        "tier_breakdown": breakdown,
+    }
+
+
+def apply_smart_sort_to_filtered_decks(
+    col,
+    dids: List[int],
+    scaffolding_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Applique le tri intelligent Scaffolding sur une liste de paquets filtrés en
+    précalculant une seule fois le contexte partagé.
+    """
+    if col is None or not dids:
+        return {"decks_sorted": 0, "cards_sorted": 0}
+
+    ctx = scaffolding_context
+    if ctx is None:
+        from .unlock_item import build_scaffolding_context
+        ctx = build_scaffolding_context(col)
+
+    decks_sorted = 0
+    cards_sorted = 0
+    for did in dids:
+        try:
+            sr = apply_smart_sort_to_filtered_deck(col, did, scaffolding_context=ctx)
+            cnt = int(sr.get("sorted_count", 0))
+            if cnt > 0:
+                decks_sorted += 1
+                cards_sorted += cnt
+        except Exception as e:
+            log_error(f"Erreur tri intelligent paquet filtré {did}: {e}")
+
+    return {"decks_sorted": decks_sorted, "cards_sorted": cards_sorted}
 
 
 def sync_hierarchy_deck_options(root_name: str = ROOT_DECK_NAME, col=None) -> int:
@@ -981,10 +1158,17 @@ def generate_filtered_hierarchy(
 
     # Résolution de l'ordre de révision (hérité du deck EDN principal si 'inherit')
     order_opt = opts.get("order", "inherit")
+    is_smart_sort = (order_opt == ORDER_SMART_SORT)
     resolved_order = resolve_filtered_order(order_opt, col=col, edn_conf=edn_conf)
+
+    scaffolding_ctx = None
+    if is_smart_sort and rebuild:
+        from .unlock_item import build_scaffolding_context
+        scaffolding_ctx = build_scaffolding_context(col)
 
     created_decks = 0
     rebuilt_cards = 0
+    smart_sorted_cards = 0
 
     try:
         # 0. Si rebuild=True, vider au préalable les paquets filtrés existants des matières sélectionnées
@@ -1120,6 +1304,9 @@ def generate_filtered_hierarchy(
                         try:
                             res = col.sched.rebuild_filtered_deck(did)
                             rebuilt_cards += getattr(res, "count", 0)
+                            if is_smart_sort:
+                                sr = apply_smart_sort_to_filtered_deck(col, did, scaffolding_context=scaffolding_ctx)
+                                smart_sorted_cards += int(sr.get("sorted_count", 0))
                         except Exception as e:
                             log_error(f"Erreur reconstruction paquet {leaf_deck_name}: {e}")
 
@@ -1179,6 +1366,9 @@ def generate_filtered_hierarchy(
                         try:
                             res = col.sched.rebuild_filtered_deck(did)
                             rebuilt_cards += res.count
+                            if is_smart_sort:
+                                sr = apply_smart_sort_to_filtered_deck(col, did, scaffolding_context=scaffolding_ctx)
+                                smart_sorted_cards += int(sr.get("sorted_count", 0))
                         except Exception as e:
                             log_error(f"Erreur reconstruction paquet {leaf_deck_name}: {e}")
 
@@ -1234,6 +1424,9 @@ def generate_filtered_hierarchy(
                             try:
                                 res = col.sched.rebuild_filtered_deck(did)
                                 rebuilt_cards += res.count
+                                if is_smart_sort:
+                                    sr = apply_smart_sort_to_filtered_deck(col, did, scaffolding_context=scaffolding_ctx)
+                                    smart_sorted_cards += int(sr.get("sorted_count", 0))
                             except Exception as e:
                                 log_error(f"Erreur reconstruction sous-paquet {sub_deck_name}: {e}")
 
@@ -1253,7 +1446,9 @@ def generate_filtered_hierarchy(
             "root_name": root_name,
             "inherited_conf_id": edn_conf_id,
             "inherited_preset_name": preset_name,
-            "order_used": resolved_order
+            "order_used": resolved_order,
+            "order_mode": order_opt,
+            "smart_sorted_cards": smart_sorted_cards,
         }
 
     except Exception as e:
@@ -1327,6 +1522,8 @@ def generate_ecos_deck(
         if rebuild:
             res = col.sched.rebuild_filtered_deck(did)
             rebuilt_cards = getattr(res, "count", 0)
+            if order_opt == ORDER_SMART_SORT:
+                apply_smart_sort_to_filtered_deck(col, did)
 
         sync_hierarchy_deck_options(root_name, col)
         log(f"Paquet filtré ECOS généré avec succès : {ecos_deck_name} ({rebuilt_cards} cartes allouées).")
@@ -1435,17 +1632,341 @@ def _is_generalites_label(label: str) -> bool:
     return ascii_text.lower() == "generalites"
 
 
+def _extract_filtered_deck_base_query(deck: Optional[dict]) -> str:
+    """
+    Extrait la requête de base d'un paquet filtré en retirant uniquement les clauses
+    d'état/échéance (is:due, is:new, is:suspended) tout en conservant le deck,
+    les tags d'item, la spécialité et le filtre de rang éventuel.
+    """
+    if not deck or not isinstance(deck, dict):
+        return ""
+    terms = deck.get("terms", [])
+    if not terms or not terms[0] or not terms[0][0]:
+        return ""
+    raw_query = str(terms[0][0])
+    cleaned = re.sub(
+        r'\(is:due\s+or\s+is:new\)|-?is:due|-?is:new|-?is:suspended',
+        '',
+        raw_query,
+        flags=re.IGNORECASE,
+    )
+    return " ".join(cleaned.split())
+
+
+_CARD_POOLS_CACHE: Dict[Tuple[int, int, Tuple[int, ...]], Tuple[float, Dict[int, Tuple[set, set]]]] = {}
+_CARD_POOLS_CACHE_GEN: int = 0
+_CARD_POOLS_CACHE_TTL_SEC: float = 5.0
+
+
+def invalidate_filtered_decks_cache() -> None:
+    """Invalide le cache en mémoire des pools de cartes des paquets filtrés."""
+    global _CARD_POOLS_CACHE_GEN
+    _CARD_POOLS_CACHE_GEN += 1
+    _CARD_POOLS_CACHE.clear()
+
+
+def _parse_simple_deck_tag_query(base_query: str) -> Optional[Tuple[List[str], List[str], List[str]]]:
+    """
+    Parse une requête EDN simple composée uniquement de `deck:...` et de clauses
+    `tag:...` / `-tag:...`. Retourne `(deck_names, pos_tags, neg_tags)` ou `None`
+    si la syntaxe sort du sous-ensemble sûr.
+    """
+    if not base_query or not base_query.strip():
+        return None
+    try:
+        tokens = shlex.split(base_query)
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+
+    deck_names: List[str] = []
+    pos_tags: List[str] = []
+    neg_tags: List[str] = []
+
+    for tok in tokens:
+        low = tok.lower()
+        if low in ("or", "and", "-") or "(" in tok or ")" in tok:
+            return None
+        if low.startswith("deck:"):
+            val = tok[5:].strip()
+            if not val or "*" in val:
+                return None
+            deck_names.append(val.lower())
+        elif low.startswith("-deck:"):
+            return None
+        elif low.startswith("tag:"):
+            val = tok[4:].strip().lower()
+            if not val or ("*" in val[:-1]):
+                return None
+            pos_tags.append(val)
+        elif low.startswith("-tag:"):
+            val = tok[5:].strip().lower()
+            if not val or ("*" in val[:-1]):
+                return None
+            neg_tags.append(val)
+        else:
+            return None
+
+    return (deck_names, pos_tags, neg_tags)
+
+
+def _tag_matches(note_tags_lower: List[str], pattern: str) -> bool:
+    """Reproduit la sémantique Anki de `tag:pattern` (exact/hiérarchique ou suffixe `*`)."""
+    if pattern.endswith("*"):
+        prefix = pattern[:-1]
+        return any(t.startswith(prefix) for t in note_tags_lower)
+    sub_prefix = pattern + "::"
+    return any(t == pattern or t.startswith(sub_prefix) for t in note_tags_lower)
+
+
+def _get_filtered_decks_card_pools_fast_sql(
+    col,
+    deck_ids: List[int],
+) -> Optional[Dict[int, Tuple[set, set]]]:
+    """
+    Fast-path SQLite en une seule passe pour `get_filtered_decks_card_pools`.
+    Retourne `None` si le fast-path n'est pas applicable (mock sans `col.db.all`,
+    requête complexe, etc.) afin de retomber sur `col.find_cards`.
+    """
+    db = getattr(col, "db", None)
+    db_all = getattr(db, "all", None) if db is not None else None
+    decks_mgr = getattr(col, "decks", None)
+    if not callable(db_all) or decks_mgr is None:
+        return None
+
+    parsed_by_did: Dict[int, Tuple[List[str], List[str], List[str]]] = {}
+    for raw_did in deck_ids:
+        did = int(raw_did)
+        deck = decks_mgr.get(did, default=False)
+        base_query = _extract_filtered_deck_base_query(deck)
+        if not base_query:
+            return None
+        parsed = _parse_simple_deck_tag_query(base_query)
+        if parsed is None:
+            return None
+        parsed_by_did[did] = parsed
+
+    if not parsed_by_did:
+        return {}
+
+    try:
+        all_decks = decks_mgr.all()
+    except Exception:
+        return None
+
+    # Résoudre pour chaque nom de paquet demandé l'ensemble des dids (lui + ses sous-paquets)
+    deck_name_to_dids: Dict[str, set] = {}
+    all_deck_names_lower: List[Tuple[str, int]] = []
+    for d in all_decks:
+        if d.get("dyn", False):
+            continue
+        dname = str(d.get("name", "")).lower()
+        if dname:
+            all_deck_names_lower.append((dname, int(d["id"])))
+
+    for _, (dnames, _, _) in parsed_by_did.items():
+        for dn in dnames:
+            if dn not in deck_name_to_dids:
+                sub_prefix = dn + "::"
+                matched = {
+                    did_val
+                    for name_val, did_val in all_deck_names_lower
+                    if name_val == dn or name_val.startswith(sub_prefix)
+                }
+                deck_name_to_dids[dn] = matched
+
+    # Pré-compiler les prédicats par did filtré et dédupliquer par requête canonique
+    query_groups: Dict[
+        Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]],
+        Tuple[Optional[set], List[str], List[str], List[int]],
+    ] = {}
+    for did, (dnames, pos_tags, neg_tags) in parsed_by_did.items():
+        qkey = (tuple(sorted(dnames)), tuple(sorted(pos_tags)), tuple(sorted(neg_tags)))
+        if qkey not in query_groups:
+            allowed_dids: Optional[set] = None
+            if dnames:
+                allowed_dids = set()
+                for dn in dnames:
+                    allowed_dids.update(deck_name_to_dids.get(dn, set()))
+            query_groups[qkey] = (allowed_dids, pos_tags, neg_tags, [])
+        query_groups[qkey][3].append(did)
+
+    try:
+        rows = db_all("SELECT c.id, c.did, c.odid, c.queue, n.tags FROM cards c JOIN notes n ON c.nid = n.id")
+    except Exception:
+        return None
+
+    group_results: List[Tuple[List[int], set, set]] = [
+        (dids, set(), set()) for _, _, _, dids in query_groups.values()
+    ]
+    group_specs = list(query_groups.values())
+
+    # Indexer les groupes par leur premier tag positif (anchor) pour éviter O(N_cartes * N_groupes)
+    exact_anchor_groups: Dict[str, List[int]] = defaultdict(list)
+    wildcard_anchor_by_len: Dict[int, Dict[str, List[int]]] = defaultdict(lambda: defaultdict(list))
+    unanchored_groups: List[int] = []
+
+    for idx, (_, pos_tags, _, _) in enumerate(group_specs):
+        if not pos_tags:
+            unanchored_groups.append(idx)
+        else:
+            anchor = pos_tags[0]
+            if anchor.endswith("*"):
+                pref = anchor[:-1]
+                wildcard_anchor_by_len[len(pref)][pref].append(idx)
+            else:
+                exact_anchor_groups[anchor].append(idx)
+
+    wildcard_lengths = sorted(wildcard_anchor_by_len.keys())
+
+    for cid_raw, did_raw, odid_raw, queue_raw, tags_raw in rows:
+        cid = int(cid_raw)
+        home_did = int(odid_raw) if odid_raw else int(did_raw)
+        is_unsuspended = int(queue_raw) != -1
+        note_tags_lower = str(tags_raw or "").lower().split()
+
+        candidate_indices: set = set(unanchored_groups)
+        for tag in note_tags_lower:
+            # 1. Exact/hiérarchique: un pattern `foo` matche le tag `foo` ou `foo::bar`
+            if exact_anchor_groups:
+                if tag in exact_anchor_groups:
+                    candidate_indices.update(exact_anchor_groups[tag])
+                pos_sep = tag.find("::")
+                while pos_sep != -1:
+                    parent_tag = tag[:pos_sep]
+                    if parent_tag in exact_anchor_groups:
+                        candidate_indices.update(exact_anchor_groups[parent_tag])
+                    pos_sep = tag.find("::", pos_sep + 2)
+            # 2. Préfixes wildcard `*`
+            tlen = len(tag)
+            for plen in wildcard_lengths:
+                if plen > tlen:
+                    break
+                bucket = wildcard_anchor_by_len[plen].get(tag[:plen])
+                if bucket:
+                    candidate_indices.update(bucket)
+
+        for idx in candidate_indices:
+            allowed_dids, pos_tags, neg_tags, _ = group_specs[idx]
+            if allowed_dids is not None and home_did not in allowed_dids:
+                continue
+            if len(pos_tags) > 1 and not all(_tag_matches(note_tags_lower, pt) for pt in pos_tags[1:]):
+                continue
+            if neg_tags and any(_tag_matches(note_tags_lower, nt) for nt in neg_tags):
+                continue
+            total_set, unsusp_set = group_results[idx][1], group_results[idx][2]
+            total_set.add(cid)
+            if is_unsuspended:
+                unsusp_set.add(cid)
+
+    result: Dict[int, Tuple[set, set]] = {}
+    for dids, total_set, unsusp_set in group_results:
+        for did in dids:
+            result[did] = (set(total_set), set(unsusp_set))
+    return result
+
+
+def get_filtered_decks_card_pools(col, deck_ids: List[int]) -> Dict[int, Tuple[set, set]]:
+    """
+    Retourne pour chaque paquet filtré `did` un tuple `(total_cids_set, unsuspended_cids_set)`
+    correspondant à toutes les cartes de l'item/volet couvert par ce paquet.
+    """
+    if col is None or not deck_ids:
+        return {}
+
+    now = time.monotonic()
+    cache_key = (id(col), _CARD_POOLS_CACHE_GEN, tuple(sorted({int(d) for d in deck_ids})))
+    cached_entry = _CARD_POOLS_CACHE.get(cache_key)
+    if cached_entry is not None:
+        ts, cached_res = cached_entry
+        if (now - ts) < _CARD_POOLS_CACHE_TTL_SEC:
+            return {did: (set(t), set(u)) for did, (t, u) in cached_res.items()}
+        _CARD_POOLS_CACHE.pop(cache_key, None)
+
+    fast_res = _get_filtered_decks_card_pools_fast_sql(col, deck_ids)
+    if fast_res is not None:
+        _CARD_POOLS_CACHE[cache_key] = (
+            now,
+            {did: (set(t), set(u)) for did, (t, u) in fast_res.items()},
+        )
+        return fast_res
+
+    query_cache: Dict[str, set] = {}
+    deck_cids_map: Dict[int, set] = {}
+    all_cids: set = set()
+
+    for raw_did in deck_ids:
+        did = int(raw_did)
+        deck = col.decks.get(did, default=False)
+        base_query = _extract_filtered_deck_base_query(deck)
+        cids_set: set = set()
+        if base_query:
+            if base_query in query_cache:
+                cids_set = set(query_cache[base_query])
+            else:
+                try:
+                    found = col.find_cards(base_query)
+                    cids_set = {int(c) for c in found}
+                    query_cache[base_query] = cids_set
+                except Exception as e:
+                    log_error(f"Erreur recherche pool cartes ({base_query}): {e}")
+                    cids_set = set()
+        if not cids_set:
+            try:
+                cids_set = {int(c) for c in col.db.list("SELECT id FROM cards WHERE did = ?", did)}
+            except Exception as e:
+                log_error(f"Erreur SQL fallback pool cartes paquet {did}: {e}")
+                cids_set = set()
+
+        deck_cids_map[did] = cids_set
+        all_cids.update(cids_set)
+
+    unsuspended_cids: set = set()
+    if all_cids:
+        sorted_cids = sorted(all_cids)
+        batch_size = 500
+        for i in range(0, len(sorted_cids), batch_size):
+            batch = sorted_cids[i:i + batch_size]
+            placeholders = ",".join("?" for _ in batch)
+            try:
+                res = col.db.list(
+                    f"SELECT id FROM cards WHERE id IN ({placeholders}) AND queue != -1",
+                    *batch,
+                )
+                unsuspended_cids.update(int(c) for c in res)
+            except Exception as e:
+                log_error(f"Erreur SQL cartes désuspendues: {e}")
+
+    result = {
+        did: (cids_set, cids_set & unsuspended_cids)
+        for did, cids_set in deck_cids_map.items()
+    }
+    _CARD_POOLS_CACHE[cache_key] = (
+        now,
+        {did: (set(t), set(u)) for did, (t, u) in result.items()},
+    )
+    return result
+
+
 def _group_and_sort_item_leaves(
     leaves: List[Dict[str, Any]],
     sort_by_cards: bool = False,
+    sort_mode: Optional[str] = None,
+    deck_pools: Optional[Dict[int, Tuple[set, set]]] = None,
+    item_all_dids: Optional[Dict[str, List[int]]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Regroupe les paquets filtrés feuilles par item parent (quantifié sur la somme de ses cartes),
-    trie les items par total de cartes décroissant ou par numéro/nom,
+    trie les items selon `sort_mode` (numéro, cartes dues, part due / désuspendues, part due / total),
     et trie les sous-items au sein de chaque item en plaçant toujours 'Généralités' en premier.
     """
     if not leaves:
         return []
+
+    effective_mode = resolve_item_sort_mode(sort_by_cards=sort_by_cards, sort_mode=sort_mode)
+    is_ratio_mode = effective_mode in (ITEM_SORT_RATIO_UNSUSPENDED, ITEM_SORT_RATIO_TOTAL)
+    pools = deck_pools or {}
 
     groups_map: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for entry in leaves:
@@ -1454,7 +1975,26 @@ def _group_and_sort_item_leaves(
 
     groups: List[Dict[str, Any]] = []
     for item_key, group_entries in groups_map.items():
-        if sort_by_cards:
+        if is_ratio_mode:
+            for e in group_entries:
+                tot_cids, unsusp_cids = pools.get(int(e["did"]), (set(), set()))
+                e_pool_total = max(len(tot_cids), int(e["count"]))
+                e_pool_unsusp = max(len(unsusp_cids), int(e["count"]))
+                e_score = (
+                    compute_weighted_due_ratio(int(e["count"]), e_pool_unsusp)
+                    if effective_mode == ITEM_SORT_RATIO_UNSUSPENDED
+                    else compute_weighted_due_ratio(int(e["count"]), e_pool_total)
+                )
+                e["_leaf_ratio"] = e_score
+            group_entries.sort(
+                key=lambda e: (
+                    0 if _is_generalites_label(e.get("sub_label", "")) else 1,
+                    -e.get("_leaf_ratio", 0.0),
+                    -e["count"],
+                    e.get("sub_label", "").lower(),
+                )
+            )
+        elif effective_mode == ITEM_SORT_CARDS_DESC:
             group_entries.sort(
                 key=lambda e: (
                     0 if _is_generalites_label(e.get("sub_label", "")) else 1,
@@ -1469,16 +2009,61 @@ def _group_and_sort_item_leaves(
                     e.get("sub_label", "").lower(),
                 )
             )
+
         item_total_cards = sum(e["count"] for e in group_entries)
+
+        if is_ratio_mode:
+            dids_for_item = (item_all_dids or {}).get(item_key) or [int(e["did"]) for e in group_entries]
+            union_total: set = set()
+            union_unsusp: set = set()
+            for did in dids_for_item:
+                t_set, u_set = pools.get(int(did), (set(), set()))
+                union_total.update(t_set)
+                union_unsusp.update(u_set)
+            item_pool_total = max(len(union_total), item_total_cards)
+            item_pool_unsusp = max(len(union_unsusp), item_total_cards)
+            ratio_total = item_total_cards / item_pool_total if item_pool_total > 0 else 0.0
+            ratio_unsusp = item_total_cards / item_pool_unsusp if item_pool_unsusp > 0 else 0.0
+            active_ratio = (
+                ratio_unsusp
+                if effective_mode == ITEM_SORT_RATIO_UNSUSPENDED
+                else ratio_total
+            )
+            active_pool = (
+                item_pool_unsusp
+                if effective_mode == ITEM_SORT_RATIO_UNSUSPENDED
+                else item_pool_total
+            )
+            sort_score = compute_weighted_due_ratio(item_total_cards, active_pool)
+        else:
+            item_pool_total = item_total_cards
+            item_pool_unsusp = item_total_cards
+            active_ratio = 0.0
+            sort_score = 0.0
+
         groups.append({
             "item_key": item_key,
             "item_label": group_entries[0]["item_label"],
             "subject_short": group_entries[0]["subject_short"],
             "item_total_cards": item_total_cards,
+            "item_due_ratio": active_ratio,
+            "item_sort_score": sort_score,
+            "item_pool_total": item_pool_total,
+            "item_pool_unsuspended": item_pool_unsusp,
             "entries": group_entries,
         })
 
-    if sort_by_cards:
+    if is_ratio_mode:
+        groups.sort(
+            key=lambda g: (
+                -g["item_sort_score"],
+                -g["item_due_ratio"],
+                -g["item_total_cards"],
+                g["item_label"].lower(),
+                g["subject_short"].lower(),
+            )
+        )
+    elif effective_mode == ITEM_SORT_CARDS_DESC:
         groups.sort(
             key=lambda g: (
                 -g["item_total_cards"],
@@ -1500,8 +2085,13 @@ def _group_and_sort_item_leaves(
         sub_total = len(grp["entries"])
         for sub_idx, entry in enumerate(grp["entries"], start=1):
             enriched = dict(entry)
+            enriched.pop("_leaf_ratio", None)
             enriched["item_key"] = grp["item_key"]
             enriched["item_total_cards"] = grp["item_total_cards"]
+            enriched["item_due_ratio"] = grp["item_due_ratio"]
+            enriched["item_sort_score"] = grp["item_sort_score"]
+            enriched["item_pool_total"] = grp["item_pool_total"]
+            enriched["item_pool_unsuspended"] = grp["item_pool_unsuspended"]
             enriched["item_index"] = item_idx
             enriched["item_total_count"] = total_items
             enriched["sub_index"] = sub_idx
@@ -1515,17 +2105,21 @@ def get_subject_ordered_leaf_decks(
     col,
     subject_deck_name: str,
     sort_by_cards: bool = False,
+    sort_mode: Optional[str] = None,
+    compute_ratios: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Retourne la liste des sous-paquets filtrés non vides appartenant à une matière EDN,
-    quantifiés par item (somme des sous-items) et triés avec 'Généralités' en premier au sein de chaque item.
+    quantifiés par item (somme des sous-items) et triés selon `sort_mode` avec 'Généralités' en premier.
     """
     if col is None or not subject_deck_name:
         return []
 
+    effective_mode = resolve_item_sort_mode(sort_by_cards=sort_by_cards, sort_mode=sort_mode)
     prefix = subject_deck_name.lower() + "::"
     counts_map = get_deck_due_counts_map(col)
     leaves: List[Dict[str, Any]] = []
+    item_all_dids: Dict[str, List[int]] = defaultdict(list)
 
     for d in col.decks.all():
         if not d.get("dyn", False):
@@ -1534,15 +2128,18 @@ def get_subject_ordered_leaf_decks(
         if not name.lower().startswith(prefix):
             continue
         did = int(d["id"])
-        cnt = counts_map.get(did, 0)
-        if cnt <= 0:
-            continue
         short_raw = name[len(subject_deck_name) + 2:]
         parts = short_raw.split("::")
         short_label = short_raw.replace("::", " — ")
         item_label = parts[0]
         sub_label = " — ".join(parts[1:]) if len(parts) > 1 else ""
         subject_short = subject_deck_name.split("::")[-1]
+        item_key = f"{subject_short}::{item_label}"
+        item_all_dids[item_key].append(did)
+
+        cnt = counts_map.get(did, 0)
+        if cnt <= 0:
+            continue
         leaves.append({
             "did": did,
             "name": name,
@@ -1553,7 +2150,26 @@ def get_subject_ordered_leaf_decks(
             "count": cnt,
         })
 
-    return _group_and_sort_item_leaves(leaves, sort_by_cards=sort_by_cards)
+    if not leaves:
+        return []
+
+    deck_pools: Optional[Dict[int, Tuple[set, set]]] = None
+    if compute_ratios and effective_mode in (ITEM_SORT_RATIO_UNSUSPENDED, ITEM_SORT_RATIO_TOTAL):
+        active_item_keys = {f"{e['subject_short']}::{e['item_label']}" for e in leaves}
+        relevant_dids = [
+            did
+            for ikey in active_item_keys
+            for did in item_all_dids.get(ikey, [])
+        ]
+        deck_pools = get_filtered_decks_card_pools(col, relevant_dids)
+
+    return _group_and_sort_item_leaves(
+        leaves,
+        sort_by_cards=sort_by_cards,
+        sort_mode=effective_mode if compute_ratios or effective_mode not in (ITEM_SORT_RATIO_UNSUSPENDED, ITEM_SORT_RATIO_TOTAL) else ITEM_SORT_CARDS_DESC,
+        deck_pools=deck_pools,
+        item_all_dids=item_all_dids,
+    )
 
 
 def get_root_ordered_leaf_decks(
@@ -1561,21 +2177,25 @@ def get_root_ordered_leaf_decks(
     root_name: str = ROOT_DECK_NAME,
     sort_by_cards: bool = False,
     ignore_subdecks: bool = True,
+    sort_mode: Optional[str] = None,
+    compute_ratios: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Retourne la liste des sous-paquets filtrés non vides sous la racine EDN.
     - Si `ignore_subdecks` est True (défaut) : enchaîne item par item toutes matières confondues.
     - Si `ignore_subdecks` est False : groupe par matière puis par item en leur sein.
     Dans les deux modes, chaque item est quantifié sur l'ensemble de ses sous-items et trié
-    en plaçant toujours 'Généralités' en premier.
+    selon `sort_mode` en plaçant toujours 'Généralités' en premier.
     """
     if col is None or not root_name:
         return []
 
+    effective_mode = resolve_item_sort_mode(sort_by_cards=sort_by_cards, sort_mode=sort_mode)
     prefix = root_name.lower() + "::"
     counts_map = get_deck_due_counts_map(col)
     leaves: List[Dict[str, Any]] = []
     by_subject: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    item_all_dids: Dict[str, List[int]] = defaultdict(list)
 
     for d in col.decks.all():
         if not d.get("dyn", False):
@@ -1584,9 +2204,6 @@ def get_root_ordered_leaf_decks(
         if not name.lower().startswith(prefix):
             continue
         did = int(d["id"])
-        cnt = counts_map.get(did, 0)
-        if cnt <= 0:
-            continue
 
         rel = name[len(root_name) + 2:]
         parts = rel.split("::")
@@ -1595,6 +2212,12 @@ def get_root_ordered_leaf_decks(
         short_label = short_raw.replace("::", " — ")
         item_label = parts[1] if len(parts) > 1 else parts[0]
         sub_label = " — ".join(parts[2:]) if len(parts) > 2 else ""
+        item_key = f"{subject_short}::{item_label}"
+        item_all_dids[item_key].append(did)
+
+        cnt = counts_map.get(did, 0)
+        if cnt <= 0:
+            continue
 
         entry = {
             "did": did,
@@ -1611,16 +2234,63 @@ def get_root_ordered_leaf_decks(
     if not leaves:
         return []
 
+    deck_pools: Optional[Dict[int, Tuple[set, set]]] = None
+    is_ratio_mode = compute_ratios and effective_mode in (ITEM_SORT_RATIO_UNSUSPENDED, ITEM_SORT_RATIO_TOTAL)
+    effective_group_mode = (
+        effective_mode
+        if compute_ratios or effective_mode not in (ITEM_SORT_RATIO_UNSUSPENDED, ITEM_SORT_RATIO_TOTAL)
+        else ITEM_SORT_CARDS_DESC
+    )
+    if is_ratio_mode:
+        active_item_keys = {f"{e['subject_short']}::{e['item_label']}" for e in leaves}
+        relevant_dids = [
+            did
+            for ikey in active_item_keys
+            for did in item_all_dids.get(ikey, [])
+        ]
+        deck_pools = get_filtered_decks_card_pools(col, relevant_dids)
+
     if ignore_subdecks:
-        return _group_and_sort_item_leaves(leaves, sort_by_cards=sort_by_cards)
+        return _group_and_sort_item_leaves(
+            leaves,
+            sort_by_cards=sort_by_cards,
+            sort_mode=effective_group_mode,
+            deck_pools=deck_pools,
+            item_all_dids=item_all_dids,
+        )
 
     subject_entries = []
     for subj, subj_leaves in by_subject.items():
-        grouped_items = _group_and_sort_item_leaves(subj_leaves, sort_by_cards=sort_by_cards)
+        grouped_items = _group_and_sort_item_leaves(
+            subj_leaves,
+            sort_by_cards=sort_by_cards,
+            sort_mode=effective_group_mode,
+            deck_pools=deck_pools,
+            item_all_dids=item_all_dids,
+        )
         subject_total = sum(e["count"] for e in grouped_items)
-        subject_entries.append((subj, subject_total, grouped_items))
+        if is_ratio_mode:
+            subj_union_total: set = set()
+            subj_union_unsusp: set = set()
+            subj_item_keys = {e["item_key"] for e in grouped_items}
+            for ikey in subj_item_keys:
+                for did in item_all_dids.get(ikey, []):
+                    t_set, u_set = (deck_pools or {}).get(int(did), (set(), set()))
+                    subj_union_total.update(t_set)
+                    subj_union_unsusp.update(u_set)
+            denom = (
+                max(len(subj_union_unsusp), subject_total)
+                if effective_mode == ITEM_SORT_RATIO_UNSUSPENDED
+                else max(len(subj_union_total), subject_total)
+            )
+            subject_ratio = compute_weighted_due_ratio(subject_total, denom)
+        else:
+            subject_ratio = 0.0
+        subject_entries.append((subj, subject_total, subject_ratio, grouped_items))
 
-    if sort_by_cards:
+    if is_ratio_mode:
+        subject_entries.sort(key=lambda t: (-t[2], -t[1], t[0].lower()))
+    elif effective_mode == ITEM_SORT_CARDS_DESC:
         subject_entries.sort(key=lambda t: (-t[1], t[0].lower()))
     else:
         subject_entries.sort(key=lambda t: (t[0].lower(),))
@@ -1628,7 +2298,7 @@ def get_root_ordered_leaf_decks(
     ordered_leaves: List[Dict[str, Any]] = []
     seen_item_keys: List[str] = []
     item_key_to_index: Dict[str, int] = {}
-    for _, _, items in subject_entries:
+    for _, _, _, items in subject_entries:
         for entry in items:
             ikey = entry["item_key"]
             if ikey not in item_key_to_index:
@@ -1644,13 +2314,27 @@ def get_root_ordered_leaf_decks(
     return ordered_leaves
 
 
-def prepare_ordered_subject_decks(col, leaf_dids: List[int]) -> int:
+def prepare_ordered_subject_decks(
+    col,
+    leaf_dids: List[int],
+    order_mode: Optional[Any] = None,
+) -> int:
     """
-    Configure chaque sous-paquet filtré d'item sur l'ordre 'facilité décroissante'
-    (FSRS retrievability descending ou intervalles décroissants) et le reconstruit si besoin.
+    Configure chaque sous-paquet filtré d'item sur l'ordre 'tri intelligent' (Scaffolding)
+    si `order_mode` (ou le réglage sauvegardé `order`) vaut ORDER_SMART_SORT, sinon sur
+    'facilité décroissante' (FSRS retrievability descending ou intervalles décroissants).
     """
     if col is None or not leaf_dids:
         return 0
+
+    effective_order = (
+        order_mode
+        if order_mode is not None
+        else load_filtered_decks_settings().get("order", "inherit")
+    )
+    if effective_order == ORDER_SMART_SORT:
+        res = apply_smart_sort_to_filtered_decks(col, leaf_dids)
+        return int(res.get("decks_sorted", 0))
 
     ease_order = resolve_filtered_order("ease_desc", col=col)
     updated = 0
@@ -1708,11 +2392,13 @@ def rebuild_all_edn_filtered_decks(
     col=None,
     progress_callback: Optional[Callable[[int, int, int], None]] = None,
     deck_ids: Optional[List[int]] = None,
-    priority_order: Optional[List[str]] = None
+    priority_order: Optional[List[str]] = None,
+    order: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Reconstruit les paquets filtrés sous ROOT_DECK_NAME selon l'ordre de priorité des matières.
     Si deck_ids est fourni, reconstruit uniquement ces paquets spécifiques.
+    Si `order` (ou le réglage sauvegardé) vaut ORDER_SMART_SORT, réapplique le tri Scaffolding.
     """
     if col is None:
         import aqt
@@ -1721,7 +2407,7 @@ def rebuild_all_edn_filtered_decks(
         elif mw and hasattr(mw, "col") and mw.col:
             col = mw.col
         else:
-            return {"count": 0, "total_cards": 0}
+            return {"count": 0, "total_cards": 0, "smart_sorted_cards": 0}
 
     if deck_ids is not None:
         filtered_dids = list(deck_ids)
@@ -1731,6 +2417,17 @@ def rebuild_all_edn_filtered_decks(
     filtered_dids = sort_filtered_deck_ids_by_priority(
         col, filtered_dids, root_name=root_name, priority_order=priority_order
     )
+
+    effective_order = (
+        order
+        if order is not None
+        else load_filtered_decks_settings().get("order", "inherit")
+    )
+    is_smart_sort = (effective_order == ORDER_SMART_SORT)
+    scaffolding_ctx = None
+    if is_smart_sort and filtered_dids:
+        from .unlock_item import build_scaffolding_context
+        scaffolding_ctx = build_scaffolding_context(col)
 
     # Vider préalablement les paquets ciblés pour garantir la réattribution selon la priorité
     for did in filtered_dids:
@@ -1743,6 +2440,7 @@ def rebuild_all_edn_filtered_decks(
 
     rebuilt_count = 0
     total_cards = 0
+    smart_sorted_cards = 0
     total_decks = len(filtered_dids)
     for idx, did in enumerate(filtered_dids, 1):
         try:
@@ -1752,6 +2450,9 @@ def rebuild_all_edn_filtered_decks(
             res = col.sched.rebuild_filtered_deck(did)
             rebuilt_count += 1
             total_cards += res.count
+            if is_smart_sort:
+                sr = apply_smart_sort_to_filtered_deck(col, did, scaffolding_context=scaffolding_ctx)
+                smart_sorted_cards += int(sr.get("sorted_count", 0))
         except Exception as e:
             log_error(f"Erreur reconstruction paquet {did}: {e}")
         if progress_callback:
@@ -1761,7 +2462,11 @@ def rebuild_all_edn_filtered_decks(
     sync_hierarchy_deck_options(root_name, col)
 
     log(f"Reconstruction : {rebuilt_count} paquets reconstruits ({total_cards} cartes).")
-    return {"count": rebuilt_count, "total_cards": total_cards}
+    return {
+        "count": rebuilt_count,
+        "total_cards": total_cards,
+        "smart_sorted_cards": smart_sorted_cards,
+    }
 
 
 def delete_all_edn_filtered_decks(root_name: str = ROOT_DECK_NAME, col=None) -> bool:
@@ -1807,14 +2512,18 @@ DEFAULT_FILTERED_DECKS_SETTINGS: Dict[str, Any] = {
     "card_filter": "due_only",
     "rank_filter": "all",
     "order": "inherit",
+    "previous_non_smart_order": "inherit",
     "resched": True,
     "filter_only_selected": False,
+    "item_sort_mode": ITEM_SORT_NUMBER,
     "sort_items_by_cards": False,
     "ordered_notify_item_change": True,
     "ordered_ignore_subdecks": True,
+    "ordered_mindmap_mode": ORDERED_MINDMAP_OFF,
     "quick_actions_show_browse": True,
     "quick_actions_show_unsuspend_a": True,
     "quick_actions_show_unsuspend_all": True,
+    "quick_actions_show_smart_sort": True,
     "quick_actions_show_scaffold_learn_now": True,
     "quick_actions_show_ordered_start": True,
     "quick_actions_show_sort_toggle": True,

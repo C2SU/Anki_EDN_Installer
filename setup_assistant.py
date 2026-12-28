@@ -26,7 +26,7 @@ from aqt.operations import CollectionOp
 from aqt.qt import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox, QPushButton,
     QFrame, QTimer, QApplication, Qt, QPalette, QWidget, QAction, QStackedWidget,
-    QScrollArea, QProgressBar, QCursor,
+    QScrollArea, QProgressBar, QCursor, QMessageBox,
 )
 from aqt.utils import tooltip, showInfo
 
@@ -579,11 +579,16 @@ def finalize(col=None) -> None:
         len(col.find_cards(f'deck:"{deck_name()}" -is:new')) > 0
     )
 
-    apply_preset(did, col=col)
-    try:
-        apply_edn_deck_preset(col=col)
-    except Exception:
-        pass
+    _, current_confs, _ = _get_edn_decks_and_presets(col)
+    has_existing_fsrs = bool(col.get_config("fsrs")) or any(
+        _has_custom_fsrs_params(c) for c in current_confs
+    )
+    if not (already_studied and has_existing_fsrs):
+        apply_preset(did, col=col)
+        try:
+            apply_edn_deck_preset(col=col)
+        except Exception:
+            pass
     try:
         apply_edn_symbols_import()
     except Exception:
@@ -770,6 +775,52 @@ def detect_nid_repair_status(col=None) -> dict:
 # 6. Action: Review Options Preset (FSRS)
 # -----------------------------------------------------------------------------
 
+def _has_custom_fsrs_params(conf: Optional[dict]) -> bool:
+    """Return True if a deck config contains non-empty FSRS weights/parameters."""
+    if not isinstance(conf, dict):
+        return False
+    for key in ("fsrsWeights", "fsrsParams5", "fsrsParams6"):
+        val = conf.get(key)
+        if isinstance(val, (list, tuple)) and len(val) > 0:
+            return True
+    return False
+
+
+def _get_edn_decks_and_presets(col) -> Tuple[List[dict], List[dict], bool]:
+    """Return (edn_decks, unique_assigned_configs, already_studied) for EDN decks."""
+    edn_decks: List[dict] = []
+    confs_by_id: Dict[Any, dict] = {}
+    for d in col.decks.all():
+        dname = d.get("name", "")
+        if d.get("dyn") or dname.startswith("EDN - Paquets Filtr"):
+            continue
+        if "EDN" in dname.upper():
+            edn_decks.append(d)
+            cid = d.get("conf")
+            if cid is not None and cid not in confs_by_id:
+                try:
+                    cobj = col.decks.get_config(cid)
+                    if isinstance(cobj, dict):
+                        confs_by_id[cid] = cobj
+                except Exception:
+                    pass
+
+    already_studied = False
+    try:
+        if len(col.find_cards(f'deck:"{deck_name()}" -is:new')) > 0:
+            already_studied = True
+    except Exception:
+        pass
+    if not already_studied:
+        try:
+            if len(col.find_cards("tag:EDN* -is:new")) > 0:
+                already_studied = True
+        except Exception:
+            pass
+
+    return edn_decks, list(confs_by_id.values()), already_studied
+
+
 def apply_edn_deck_preset(
     col=None,
     new_per_day: Optional[int] = None,
@@ -819,26 +870,45 @@ def apply_edn_deck_preset(
         pass
 
     assigned_count = 0
+    prev_names: List[str] = []
     try:
         for deck in col.decks.all():
             dname = deck.get("name", "")
+            if deck.get("dyn") or dname.startswith("EDN - Paquets Filtr"):
+                continue
             if "EDN" in dname.upper():
+                old_cid = deck.get("conf")
+                if old_cid is not None and old_cid != target_conf["id"]:
+                    try:
+                        old_conf = col.decks.get_config(old_cid)
+                        old_name = (old_conf or {}).get("name")
+                        if old_name and old_name != preset_name and old_name not in prev_names:
+                            prev_names.append(old_name)
+                    except Exception:
+                        pass
                 deck["conf"] = target_conf["id"]
                 col.decks.save(deck)
                 assigned_count += 1
     except Exception as e:
         print(f"[setup_assistant] Erreur affectation préréglage aux paquets: {e}")
 
+    extra_note = ""
+    if prev_names:
+        extra_note = (
+            f" (Ancien préréglage « {', '.join(prev_names)} » conservé intact "
+            "dans Options du paquet > Préréglage.)"
+        )
+
     return True, (
         f"Préréglage '{preset_name}' configuré (FSRS, cartes sœurs enfouies, max {new_val} nlles/jour, "
-        f"sangsue à {leech_val} avec suspension) et assigné à {assigned_count} paquet(s) EDN."
+        f"sangsue à {leech_val} avec suspension) et assigné à {assigned_count} paquet(s) EDN.{extra_note}"
     )
 
 
 def detect_edn_preset_status(col=None) -> dict:
     """
-    Detect whether preset 'Anki EDN' is configured with FSRS enabled (regardless of retention rate)
-    and assigned to all EDN decks.
+    Detect whether preset 'Anki EDN' is configured with FSRS enabled, or whether an existing
+    user already has FSRS configured on another preset (which should be preserved by default).
     """
     if col is None and mw:
         col = mw.col
@@ -850,7 +920,30 @@ def detect_edn_preset_status(col=None) -> dict:
         if not fsrs_enabled:
             return {"done": False, "badge": "À activer", "details": "FSRS non activé"}
 
-        preset_name = "Anki EDN"
+        preset_name = cfg().get("preset_name", "Anki EDN")
+        edn_decks, current_confs, already_studied = _get_edn_decks_and_presets(col)
+
+        other_confs = [c for c in current_confs if c.get("name") != preset_name]
+        other_names = [str(c.get("name") or "Inconnu") for c in other_confs]
+        any_custom_fsrs = any(_has_custom_fsrs_params(c) for c in other_confs)
+
+        if other_confs and (any_custom_fsrs or already_studied):
+            names_str = ", ".join(other_names)
+            first_ret = other_confs[0].get("desiredRetention", 0.88)
+            ret_str = f"rétention {int(round(float(first_ret) * 100))} %" if first_ret else "FSRS actif"
+            fsrs_note = ", paramètres FSRS personnalisés" if any_custom_fsrs else ""
+            return {
+                "done": True,
+                "custom_preset": True,
+                "has_custom_fsrs": any_custom_fsrs,
+                "current_preset_names": other_names,
+                "badge": "Préréglage perso détecté",
+                "details": (
+                    f"Préréglage actuel « {names_str} » ({ret_str}{fsrs_note}) — "
+                    "décoché pour préserver vos réglages FSRS"
+                ),
+            }
+
         edn_conf = None
         for c in col.decks.all_config():
             if c.get("name") == preset_name:
@@ -858,32 +951,60 @@ def detect_edn_preset_status(col=None) -> dict:
                 break
 
         if not edn_conf:
+            if other_confs:
+                names_str = ", ".join(other_names)
+                return {
+                    "done": False,
+                    "badge": "À configurer",
+                    "current_preset_names": other_names,
+                    "details": f"Préréglage 'Anki EDN' absent (paquet actuellement sur « {names_str} »)",
+                }
             return {"done": False, "badge": "À configurer", "details": "Préréglage 'Anki EDN' absent"}
 
         conf_id = edn_conf.get("id")
         new_bury = edn_conf.get("new", {}).get("bury")
         rev_bury = edn_conf.get("rev", {}).get("bury")
+        has_custom_fsrs = _has_custom_fsrs_params(edn_conf)
 
         params_ok = fsrs_enabled and bool(new_bury) and bool(rev_bury)
         if not params_ok:
-            return {"done": False, "badge": "Partiellement configuré", "details": "Cartes sœurs non enfouies"}
-
-        edn_decks = [
-            d for d in col.decks.all()
-            if "EDN" in d.get("name", "") and not d.get("name", "").startswith("EDN - Paquets Filtr")
-        ]
+            return {
+                "done": False,
+                "badge": "Partiellement configuré",
+                "details": "Cartes sœurs non enfouies",
+                "has_custom_fsrs": has_custom_fsrs,
+                "current_preset_names": [preset_name],
+            }
 
         retention_val = edn_conf.get("desiredRetention", 0.88)
         retention_str = f"{int(round(float(retention_val) * 100))}%" if retention_val else "88%"
 
         if not edn_decks:
-            return {"done": True, "badge": "Déjà configuré", "details": f"FSRS {retention_str} prêt (aucun paquet EDN)"}
+            return {
+                "done": True,
+                "badge": "Déjà configuré",
+                "details": f"FSRS {retention_str} prêt (aucun paquet EDN)",
+                "has_custom_fsrs": has_custom_fsrs,
+                "current_preset_names": [preset_name],
+            }
 
         all_assigned = all(d.get("conf") == conf_id for d in edn_decks)
         if all_assigned:
-            return {"done": True, "badge": "Déjà configuré", "details": f"FSRS {retention_str}, cartes sœurs enfouies ({len(edn_decks)} paquet(s))"}
+            return {
+                "done": True,
+                "badge": "Déjà configuré",
+                "details": f"FSRS {retention_str}, cartes sœurs enfouies ({len(edn_decks)} paquet(s))",
+                "has_custom_fsrs": has_custom_fsrs,
+                "current_preset_names": [preset_name],
+            }
         else:
-            return {"done": False, "badge": "À assigner", "details": "Préréglage non assigné à tous les paquets EDN"}
+            return {
+                "done": False,
+                "badge": "À assigner",
+                "details": "Préréglage non assigné à tous les paquets EDN",
+                "has_custom_fsrs": has_custom_fsrs,
+                "current_preset_names": [preset_name],
+            }
     except Exception as e:
         return {"done": False, "badge": "Erreur", "details": f"Erreur détection: {e}"}
 
@@ -1699,13 +1820,35 @@ class EDNSetupAssistantDialog(QDialog):
         )
         frame_layout.addWidget(row_opt)
 
+        preset_status = self.statuses.get("preset", {})
         self.cb_preset, row_pre = self._create_option_row(
-            "Rythme de révision recommandé (FSRS 88 %)",
-            "Active l'algorithme FSRS, vise 88 % de mémorisation, limite à 50 nouvelles cartes/jour, met de côté les cartes difficiles (12 échecs) et espace les cartes sœurs.",
-            self.statuses.get("preset", {}),
+            "Appliquer le préréglage « Anki EDN » (FSRS 88 % — remplace le préréglage du paquet)",
+            "Crée et assigne le préréglage « Anki EDN » (FSRS 88 %, 50 nlles/jour, sangsue à 12, cartes sœurs enfouies) "
+            "aux paquets EDN. Laissez décoché si vous utilisez déjà vos propres paramètres FSRS ; votre ancien préréglage n'est jamais supprimé.",
+            preset_status,
             dark
         )
         frame_layout.addWidget(row_pre)
+
+        cur_names = ", ".join(preset_status.get("current_preset_names") or []) or "actuel"
+        if preset_status.get("custom_preset") or preset_status.get("has_custom_fsrs"):
+            preset_note = QLabel(
+                f"Attention : si vous avez déjà vos propres paramètres FSRS (préréglage « {cur_names} »), "
+                "laissez cette case décochée. L'appliquer bascule vos paquets EDN sur le préréglage « Anki EDN » "
+                "(votre ancien préréglage reste toutefois intact dans Options du paquet > Préréglage)."
+            )
+            preset_note.setStyleSheet(
+                f"background-color: {T['warning_bg']}; border: 1px solid {T['warning_border']}; "
+                f"border-radius: 5px; padding: 6px 10px; font-size: 11px; color: {T['warning']};"
+            )
+        else:
+            preset_note = QLabel(
+                "Décocher si vous avez déjà configuré vos propres paramètres FSRS sur un autre préréglage."
+            )
+            preset_note.setStyleSheet(f"font-size: 11px; color: {T['text_muted']};")
+        preset_note.setWordWrap(True)
+        preset_note.setContentsMargins(22, 0, 0, 2)
+        frame_layout.addWidget(preset_note)
 
         self.cb_suspend, row_sus = self._create_option_row(
             "Démarrer proprement item par item (suspension initiale)",
@@ -1866,8 +2009,36 @@ class EDNSetupAssistantDialog(QDialog):
                 reports.append(("Options AnkiCollab", bool(ok), msg))
 
             if hasattr(self, "cb_preset") and self.cb_preset.isChecked():
-                ok, msg = apply_edn_deck_preset(col=self.active_col)
-                reports.append(("Préréglage FSRS", bool(ok), msg))
+                preset_st = self.statuses.get("preset", {})
+                apply_preset_confirmed = True
+                if preset_st.get("custom_preset") or preset_st.get("has_custom_fsrs"):
+                    cur_names = ", ".join(preset_st.get("current_preset_names") or []) or "actuel"
+                    msg_box = QMessageBox(self)
+                    msg_box.setIcon(QMessageBox.Icon.Warning)
+                    msg_box.setWindowTitle("Confirmer le changement de préréglage FSRS")
+                    msg_box.setText(
+                        f"Vos paquets EDN utilisent actuellement le préréglage « {cur_names} ».\n\n"
+                        "Appliquer le préréglage « Anki EDN » (FSRS 88 %, 50 nouvelles cartes/jour) "
+                        "va basculer ces paquets vers ce nouveau préréglage.\n\n"
+                        "Votre ancien préréglage ne sera pas supprimé : il restera disponible dans "
+                        "Options du paquet > Préréglage."
+                    )
+                    keep_btn = msg_box.addButton(
+                        "Conserver mon préréglage actuel", QMessageBox.ButtonRole.RejectRole
+                    )
+                    replace_btn = msg_box.addButton(
+                        "Remplacer par « Anki EDN »", QMessageBox.ButtonRole.AcceptRole
+                    )
+                    msg_box.setDefaultButton(keep_btn)
+                    msg_box.exec()
+                    if msg_box.clickedButton() != replace_btn:
+                        apply_preset_confirmed = False
+
+                if apply_preset_confirmed:
+                    ok, msg = apply_edn_deck_preset(col=self.active_col)
+                    reports.append(("Préréglage FSRS", bool(ok), msg))
+                else:
+                    reports.append(("Préréglage FSRS", True, "Préréglage actuel conservé (non modifié)."))
 
             if hasattr(self, "cb_suspend") and self.cb_suspend.isChecked():
                 ok, msg = suspend_initial_edn_cards(col=self.active_col)

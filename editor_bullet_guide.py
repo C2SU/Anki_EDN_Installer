@@ -141,14 +141,8 @@ def _mark_note_initialized(editor: Editor, note: Any) -> None:
         editor._edn_bullet_init_note_id = id(note)
 
 
-def strip_empty_list_items(html: str) -> str:
-    """Remove ghost empty <li></li> items and leading/trailing empty list items.
-
-    Preserves any <li> containing text, media, <kbd> links, or nested <ul>/<ol> lists.
-    """
-    if not html or not _has_list_markup(html):
-        return html
-
+def _strip_empty_containers_and_items(html: str) -> str:
+    """Remove empty <li> items and empty <ul>/<ol> containers."""
     result = re.sub(r"<li(?:\s[^>]*)?>\s*</li>", "", html, flags=re.IGNORECASE)
 
     leading_re = re.compile(
@@ -159,9 +153,106 @@ def strip_empty_list_items(html: str) -> str:
         r"<li(?:\s[^>]*)?>(?:\s|<br\s*/?>|&nbsp;)*</li>(\s*</(?:ul|ol)>)",
         re.IGNORECASE,
     )
+    empty_list_re = re.compile(
+        r"<(ul|ol)(?:\s[^>]*)?>(?:\s|<br\s*/?>|&nbsp;)*</\1>",
+        re.IGNORECASE,
+    )
     while True:
         updated = leading_re.sub(r"\1", result)
         updated = trailing_re.sub(r"\1", updated)
+        updated = empty_list_re.sub("", updated)
+        if updated == result:
+            break
+        result = updated
+    return result
+
+
+_LIST_TAG_TOKEN_RE = re.compile(r"<(/?)(ul|ol|li)\b[^>]*>", re.IGNORECASE)
+_TRIVIAL_WS_RE = re.compile(r"^(?:\s|<br\s*/?>|&nbsp;)*$", re.IGNORECASE)
+
+
+def _find_matching_close_tag(html: str, search_from: int, tag_name: str) -> Optional[tuple[int, int]]:
+    """Find the matching closing </tag_name> starting after an opening tag."""
+    depth = 1
+    target = tag_name.lower()
+    for match in _LIST_TAG_TOKEN_RE.finditer(html, search_from):
+        if match.group(2).lower() != target:
+            continue
+        if match.group(1) == "/":
+            depth -= 1
+            if depth == 0:
+                return match.start(), match.end()
+        else:
+            depth += 1
+    return None
+
+
+def _normalize_orphan_nested_lists(html: str) -> str:
+    """Normalize <li><ul>...</ul></li> double-bullet wrappers using a balanced scanner."""
+    pos = 0
+    while True:
+        li_match = re.search(r"<li\b[^>]*>", html[pos:], re.IGNORECASE)
+        if not li_match:
+            return html
+        li_start = pos + li_match.start()
+        li_open_end = pos + li_match.end()
+        li_close = _find_matching_close_tag(html, li_open_end, "li")
+        if not li_close:
+            return html
+        li_close_start, li_close_end = li_close
+
+        inner = html[li_open_end:li_close_start]
+        lead_match = re.match(r"^(?:\s|<br\s*/?>|&nbsp;)*<(ul|ol)\b[^>]*>", inner, re.IGNORECASE)
+        if lead_match:
+            sub_tag = lead_match.group(1).lower()
+            sub_open_start = inner.lower().find("<" + sub_tag)
+            sub_open_end = lead_match.end()
+            sub_close = _find_matching_close_tag(inner, sub_open_end, sub_tag)
+            if sub_close and _TRIVIAL_WS_RE.match(inner[sub_close[1]:]):
+                sub_list = inner[sub_open_start:sub_close[1]]
+                before = html[:li_start]
+
+                # Case A: Preceded by a sibling <li>...</li> -> move nested list inside it
+                prev_li_close = re.search(r"</li>((?:\s|<br\s*/?>|&nbsp;)*)$", before, re.IGNORECASE)
+                if prev_li_close:
+                    insert_at = prev_li_close.start()
+                    html = (
+                        html[:insert_at]
+                        + sub_list
+                        + html[insert_at:li_start]
+                        + html[li_close_end:]
+                    )
+                    pos = 0
+                    continue
+
+                # Case B: At the start of a matching parent <ul>/<ol> -> unwrap redundant <li><ul...>
+                parent_open = re.search(
+                    r"<(ul|ol)\b[^>]*>(?:\s|<br\s*/?>|&nbsp;)*$",
+                    before,
+                    re.IGNORECASE,
+                )
+                if parent_open and parent_open.group(1).lower() == sub_tag:
+                    sub_inner = inner[sub_open_end:sub_close[0]]
+                    html = html[:li_start] + sub_inner + html[li_close_end:]
+                    pos = 0
+                    continue
+
+        pos = li_open_end
+
+
+def strip_empty_list_items(html: str) -> str:
+    """Remove ghost empty <li></li> items, empty <ul>/<ol>, and orphan double-bullet wrappers.
+
+    Preserves any <li> containing text, media, <kbd> links, or nested <ul>/<ol> lists.
+    """
+    if not html or not _has_list_markup(html):
+        return html
+
+    result = html
+    for _ in range(10):
+        updated = _strip_empty_containers_and_items(result)
+        updated = _normalize_orphan_nested_lists(updated)
+        updated = _strip_empty_containers_and_items(updated)
         if updated == result:
             break
         result = updated
@@ -219,13 +310,15 @@ def clean_empty_bullets_from_note(note) -> bool:
     return changed
 
 
-def _clean_stray_empty_bullets_from_all_fields(note) -> bool:
-    """Strip stray empty bullet placeholders copied into non-bullet notetypes (e.g. Cloze)."""
+def _clean_stray_empty_bullets_from_all_fields(note, exclude_target_fields: bool = False) -> bool:
+    """Strip stray empty bullet placeholders copied into non-bullet notetypes or non-target fields."""
     if not note:
         return False
 
     changed = False
     for fld_name in note.keys():
+        if exclude_target_fields and fld_name.strip().lower() in BULLET_TARGET_FIELDS:
+            continue
         cur_val = (note[fld_name] or "").strip()
         if cur_val in EMPTY_BULLET_PATTERNS:
             note[fld_name] = ""
@@ -234,16 +327,23 @@ def _clean_stray_empty_bullets_from_all_fields(note) -> bool:
 
 
 def _handle_editor_note_init(editor: Editor, note: Any) -> None:
-    """Initialize or sanitize bullet placeholders once per note instance in addMode."""
+    """Sanitize stray empty bullet placeholders once per note instance in addMode.
+
+    Note: Eager Python pre-fill of Verso/Description is intentionally avoided so
+    pasting HTML lists, switching notetypes, or leaving fields blank never creates
+    double bullets or premature dirty state; JS inserts the first bullet lazily
+    on first typed character instead.
+    """
     if not getattr(editor, "addMode", False) or not note:
         return
     if _is_note_already_initialized(editor, note):
         return
     _mark_note_initialized(editor, note)
-    if is_edn_notetype_for_bullets(note):
-        apply_initial_bullet_to_note(note, editor)
-    elif is_bullet_guide_enabled():
-        _clean_stray_empty_bullets_from_all_fields(note)
+    if is_bullet_guide_enabled():
+        _clean_stray_empty_bullets_from_all_fields(
+            note,
+            exclude_target_fields=is_edn_notetype_for_bullets(note),
+        )
 
 
 def _on_editor_set_note(editor: Editor, note: Any = None, *args, **kwargs) -> None:
@@ -263,7 +363,7 @@ def _on_editor_load_note(editor: Editor, *args, **kwargs) -> None:
 
 
 def _on_editor_will_load_note(js: str, note: Any, editor: Editor) -> str:
-    """Inject editor-side JavaScript to guide list creation upon field focus in addMode."""
+    """Inject editor-side JavaScript to start a bullet list lazily on first typed character."""
     if (
         not is_bullet_guide_enabled()
         or not getattr(editor, "addMode", False)
@@ -272,7 +372,7 @@ def _on_editor_will_load_note(js: str, note: Any, editor: Editor) -> str:
         reset_js = (
             "(function(){try{"
             "window._ednBulletTargetIndices=[];"
-            "window._ednBulletLoadSeq=(window._ednBulletLoadSeq||0)+1;"
+            "window._ednBulletNoteKey=\"\";"
             "}catch(e){}})();"
         )
         return js + "\n" + reset_js
@@ -286,15 +386,25 @@ def _on_editor_will_load_note(js: str, note: Any, editor: Editor) -> str:
     except Exception:
         pass
 
-    target_json = json.dumps(target_indices)
+    nt_id_or_name = ""
+    try:
+        nt = note.note_type() if hasattr(note, "note_type") else None
+        if isinstance(nt, dict):
+            nt_id_or_name = str(nt.get("id") or nt.get("name") or "")
+    except Exception:
+        pass
 
-    # Client-side listener: When focusing an empty target field (Verso, Description)
-    # in AddCards for the first time on this note load, initialize an unordered list.
+    target_json = json.dumps(target_indices)
+    note_key_json = json.dumps(f"{id(note)}:{nt_id_or_name}")
+
+    # Client-side listener: Lazily wrap an empty target field (Verso, Description)
+    # in <ul><li></li></ul> only when the user actually types text (beforeinput
+    # insertText / compositionstart), never on focus or paste.
     bullet_js = f"""
     (function() {{
         try {{
             window._ednBulletTargetIndices = {target_json};
-            window._ednBulletLoadSeq = (window._ednBulletLoadSeq || 0) + 1;
+            window._ednBulletNoteKey = {note_key_json};
 
             function findEditable(container) {{
                 var rte = container.querySelector('.rich-text-editable');
@@ -309,6 +419,53 @@ def _on_editor_will_load_note(js: str, note: Any, editor: Editor) -> str:
                 return fallback;
             }}
 
+            function getFieldIndex(editable) {{
+                var root = editable.getRootNode ? editable.getRootNode() : document;
+                var host = (root && root.host) ? root.host : editable;
+                var container = host && host.closest ? host.closest('.field-container[data-index]') : null;
+                if (!container && editable.closest) {{
+                    container = editable.closest('.field-container[data-index]');
+                }}
+                if (!container) return -1;
+                var idx = parseInt(container.getAttribute('data-index'), 10);
+                return isNaN(idx) ? -1 : idx;
+            }}
+
+            function maybeStartBulletList(editable) {{
+                var curIndices = window._ednBulletTargetIndices;
+                if (!Array.isArray(curIndices) || curIndices.length === 0) return;
+                var noteKey = window._ednBulletNoteKey || "";
+                if (!noteKey || editable._ednBulletTouchedKey === noteKey) return;
+                var idx = getFieldIndex(editable);
+                if (curIndices.indexOf(idx) === -1) return;
+
+                var root = editable.getRootNode ? editable.getRootNode() : document;
+                if (root && root.activeElement !== editable) return;
+
+                var text = (editable.textContent || "").replace(/\\u200b|\\u00a0/g, "").trim();
+                if (text !== "") return;
+                if (editable.querySelector("ul, ol, li, img, audio, video, iframe, svg, canvas, kbd")) return;
+                if ((editable.innerHTML || "").indexOf("[sound:") !== -1) return;
+
+                editable._ednBulletTouchedKey = noteKey;
+                var ul = document.createElement("ul");
+                var li = document.createElement("li");
+                ul.appendChild(li);
+                editable.innerHTML = "";
+                editable.appendChild(ul);
+
+                var sel = (root && typeof root.getSelection === "function")
+                    ? root.getSelection()
+                    : window.getSelection();
+                if (sel) {{
+                    var range = document.createRange();
+                    range.setStart(li, 0);
+                    range.collapse(true);
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                }}
+            }}
+
             function attachBulletGuides() {{
                 var indices = window._ednBulletTargetIndices;
                 if (!Array.isArray(indices) || indices.length === 0) return;
@@ -321,30 +478,25 @@ def _on_editor_will_load_note(js: str, note: Any, editor: Editor) -> str:
                     editable._ednBulletHooked = true;
 
                     function markTouched() {{
-                        editable._ednBulletTouchedSeq = window._ednBulletLoadSeq;
+                        if (window._ednBulletNoteKey) {{
+                            editable._ednBulletTouchedKey = window._ednBulletNoteKey;
+                        }}
                     }}
 
+                    editable.addEventListener("paste", markTouched);
                     editable.addEventListener("input", markTouched);
                     editable.addEventListener("keydown", function(ev) {{
                         if (ev.key === "Backspace" || ev.key === "Delete" || ev.key === "Enter") {{
                             markTouched();
                         }}
                     }});
-
-                    editable.addEventListener("focus", function() {{
-                        var curIndices = window._ednBulletTargetIndices;
-                        if (!Array.isArray(curIndices) || curIndices.indexOf(idx) === -1) return;
-                        if (editable._ednBulletTouchedSeq === window._ednBulletLoadSeq) return;
-                        var root = editable.getRootNode ? editable.getRootNode() : document;
-                        if (root && root.activeElement !== editable) return;
-
-                        var text = (editable.textContent || "").replace(/\\u200b|\\u00a0/g, "").trim();
-                        if (text !== "") return;
-                        if (editable.querySelector("ul, ol, li, img, audio, video, iframe, svg, canvas, kbd")) return;
-                        if ((editable.innerHTML || "").indexOf("[sound:") !== -1) return;
-
-                        document.execCommand("insertUnorderedList", false, null);
-                        editable._ednBulletTouchedSeq = window._ednBulletLoadSeq;
+                    editable.addEventListener("beforeinput", function(ev) {{
+                        if (!ev || ev.inputType !== "insertText") return;
+                        if (!ev.data || /^[\\r\\n]+$/.test(ev.data)) return;
+                        maybeStartBulletList(editable);
+                    }});
+                    editable.addEventListener("compositionstart", function() {{
+                        maybeStartBulletList(editable);
                     }});
                 }});
             }}

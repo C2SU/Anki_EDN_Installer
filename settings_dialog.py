@@ -279,6 +279,24 @@ RECOMMENDED_ADDONS_CATALOG = [
 
     },
 
+    {
+
+        "id": "2104016098",
+
+        "alt_ids": ["2104016098", "Anki_EDN_Mindmap", "Anki EDN - Vision Globale (Mindmap)"],
+
+        "module_id": "edn_mindmap",
+
+        "name": "Vision Globale (Mindmap) EDN",
+
+        "description": "Mindmaps interactives par item et spécialité, mode Récitation (page blanche) et intégration en révision ordonnée.",
+
+        "url": "https://ankiweb.net/shared/info/2104016098",
+
+        "is_core_edn": False,
+
+    },
+
 ]
 
 
@@ -1520,6 +1538,10 @@ class EDNSettingsDialog(QDialog):
         self.cb_qa_unsuspend_all.setChecked(bool(fd_settings.get("quick_actions_show_unsuspend_all", True)))
         qa_layout.addWidget(self.cb_qa_unsuspend_all)
 
+        self.cb_qa_smart_sort = QCheckBox("Tri intelligent (cartes du paquet)")
+        self.cb_qa_smart_sort.setChecked(bool(fd_settings.get("quick_actions_show_smart_sort", True)))
+        qa_layout.addWidget(self.cb_qa_smart_sort)
+
         self.cb_qa_scaffold = QCheckBox("Tri intelligent + Learn Now")
         self.cb_qa_scaffold.setChecked(bool(fd_settings.get("quick_actions_show_scaffold_learn_now", True)))
         qa_layout.addWidget(self.cb_qa_scaffold)
@@ -1528,7 +1550,7 @@ class EDNSettingsDialog(QDialog):
         self.cb_qa_ordered_start.setChecked(bool(fd_settings.get("quick_actions_show_ordered_start", True)))
         qa_layout.addWidget(self.cb_qa_ordered_start)
 
-        self.cb_qa_sort_toggle = QCheckBox("Bouton de tri des items (Cartes ↓ / Numéro)")
+        self.cb_qa_sort_toggle = QCheckBox("Sélecteur de tri des items (Numéro / Cartes ↓ / Part due)")
         self.cb_qa_sort_toggle.setChecked(bool(fd_settings.get("quick_actions_show_sort_toggle", True)))
         qa_layout.addWidget(self.cb_qa_sort_toggle)
 
@@ -1640,8 +1662,9 @@ class EDNSettingsDialog(QDialog):
         self.cb_auto_bullet = QCheckBox("Insérer une première puce dans les champs Verso / Description vides")
         self.cb_auto_bullet.setChecked(bool(cfg.get("auto_bullet_in_editor", True)))
         self.cb_auto_bullet.setToolTip(
-            "Initialise automatiquement une puce (<ul><li>...</li></ul>) dans les champs de réponse vides\n"
-            "(Verso dans Basique, Description dans Syndrome et Sémiologie) conformément aux normes du deck EDN."
+            "Insère automatiquement une première puce (<ul><li>...</li></ul>) dès la première frappe\n"
+            "dans les champs de réponse vides en mode Ajout (Verso dans Basique, Description dans\n"
+            "Syndrome et Sémiologie), sans altérer les collages ni les cartes existantes."
         )
         redac_layout.addWidget(self.cb_auto_bullet)
 
@@ -2617,8 +2640,6 @@ class EDNSettingsDialog(QDialog):
 
         outer_layout.setSpacing(10)
 
-        outer_layout.addWidget(self._build_card_preview_panel())
-
         scroll = QScrollArea()
 
         scroll.setWidgetResizable(True)
@@ -2989,218 +3010,7 @@ class EDNSettingsDialog(QDialog):
 
         outer_layout.addWidget(scroll, 1)
 
-        self.combo_preview_rank.currentIndexChanged.connect(lambda _i: self._update_card_preview())
-        self.combo_preview_state.currentIndexChanged.connect(lambda _i: self._update_card_preview())
-        self.cb_rank.stateChanged.connect(lambda _s: self._update_card_preview())
-        self.cb_icons.stateChanged.connect(lambda _s: self._update_card_preview())
-        self.cb_tombe_stars.stateChanged.connect(lambda _s: self._update_card_preview())
-        self.spin_max_tombe_stars.valueChanged.connect(lambda _v: self._update_card_preview())
-        self.cb_symbol_tooltips.stateChanged.connect(lambda _s: self._update_card_preview())
-        self.cb_flags.stateChanged.connect(lambda _s: self._update_card_preview())
-        self.cb_virtual_new_pc.stateChanged.connect(lambda _s: self._update_card_preview())
-        self.combo_flag_review_new.currentIndexChanged.connect(lambda _i: self._update_card_preview())
-        self.cb_dual_flags_review.stateChanged.connect(lambda _s: self._update_card_preview())
-        self.cb_again_flag.stateChanged.connect(lambda _s: self._update_card_preview())
-        self.combo_flag_review_leech.currentIndexChanged.connect(lambda _i: self._update_card_preview())
-
-        self._update_card_preview()
-
         return widget
-
-    def _build_card_preview_panel(self) -> QWidget:
-        """Construit un panneau d'aperçu visuel en direct d'une carte exemple EDN."""
-        T = self.T
-        panel = QFrame()
-        panel.setObjectName("ednCardPreviewPanel")
-        panel.setStyleSheet(f"""
-            QFrame#ednCardPreviewPanel {{
-                background-color: {T["bg_card"]};
-                border: 1px solid {T["border_card"]};
-                border-radius: 8px;
-            }}
-        """)
-        p_layout = QVBoxLayout(panel)
-        p_layout.setContentsMargins(12, 10, 12, 10)
-        p_layout.setSpacing(8)
-
-        header = QHBoxLayout()
-        header.setSpacing(8)
-        title_lbl = QLabel("<b>Aperçu en direct</b>")
-        title_lbl.setStyleSheet(f"color: {T['text_main']}; font-size: 12.5px; border: none; background: transparent;")
-        header.addWidget(title_lbl)
-        header.addStretch()
-
-        self.combo_preview_rank = NoWheelComboBox()
-        self.combo_preview_rank.addItem("Rang A", "A")
-        self.combo_preview_rank.addItem("Rang B", "B")
-        self.combo_preview_rank.addItem("Rang C", "C")
-        self.combo_preview_rank.setToolTip("Choisir le rang simulé dans l'aperçu")
-        header.addWidget(self.combo_preview_rank)
-
-        self.combo_preview_state = NoWheelComboBox()
-        self.combo_preview_state.addItem("Standard", "standard")
-        self.combo_preview_state.addItem("Nouvelle carte", "new")
-        self.combo_preview_state.addItem("Drapeau réel (Rouge)", "real_flag")
-        self.combo_preview_state.addItem("Nouvelle + Drapeau réel", "both")
-        self.combo_preview_state.addItem("Leech", "leech")
-        self.combo_preview_state.setToolTip("Choisir l'état simulé de la carte dans l'aperçu")
-        header.addWidget(self.combo_preview_state)
-        p_layout.addLayout(header)
-
-        self.preview_card_outer = QFrame()
-        self.preview_card_outer.setObjectName("ednCardPreviewOuter")
-        outer_lay = QVBoxLayout(self.preview_card_outer)
-        outer_lay.setContentsMargins(2, 2, 2, 2)
-        outer_lay.setSpacing(0)
-
-        self.preview_card_inner = QFrame()
-        self.preview_card_inner.setObjectName("ednCardPreviewInner")
-        inner_lay = QHBoxLayout(self.preview_card_inner)
-        inner_lay.setContentsMargins(0, 0, 0, 0)
-        inner_lay.setSpacing(0)
-
-        self.preview_rank_bar = QFrame()
-        self.preview_rank_bar.setObjectName("ednCardPreviewRankBar")
-        self.preview_rank_bar.setFixedWidth(10)
-        inner_lay.addWidget(self.preview_rank_bar)
-
-        content_col = QWidget()
-        content_col.setObjectName("ednCardPreviewContent")
-        content_col.setStyleSheet("QWidget#ednCardPreviewContent { background: transparent; border: none; }")
-        c_lay = QVBoxLayout(content_col)
-        c_lay.setContentsMargins(10, 8, 10, 10)
-        c_lay.setSpacing(6)
-
-        meta_row = QHBoxLayout()
-        meta_row.setContentsMargins(0, 0, 0, 0)
-        meta_row.setSpacing(6)
-
-        self.preview_tombe_lbl = QLabel("★★★")
-        self.preview_tombe_lbl.setObjectName("ednCardPreviewTombe")
-        self.preview_tombe_lbl.setToolTip("Tombé : EDN 2024, EDN 2025, EDN 2026")
-        meta_row.addWidget(self.preview_tombe_lbl)
-
-        meta_row.addStretch()
-
-        self.preview_icons_lbl = QLabel("🫀 🦠")
-        self.preview_icons_lbl.setObjectName("ednCardPreviewIcons")
-        self.preview_icons_lbl.setToolTip("Spécialités : Cardiologie, Infectiologie")
-        meta_row.addWidget(self.preview_icons_lbl)
-
-        c_lay.addLayout(meta_row)
-
-        self.preview_text_lbl = QLabel()
-        self.preview_text_lbl.setObjectName("ednCardPreviewText")
-        self.preview_text_lbl.setWordWrap(True)
-        self.preview_text_lbl.setTextFormat(Qt.TextFormat.RichText)
-        c_lay.addWidget(self.preview_text_lbl)
-
-        inner_lay.addWidget(content_col, 1)
-        outer_lay.addWidget(self.preview_card_inner)
-        p_layout.addWidget(self.preview_card_outer)
-
-        return panel
-
-    def _update_card_preview(self) -> None:
-        """Met à jour l'aperçu visuel en direct selon les réglages courants."""
-        if not hasattr(self, "preview_card_outer"):
-            return
-        T = self.T
-        rank = self.combo_preview_rank.currentData() or "A"
-        state = self.combo_preview_state.currentData() or "standard"
-
-        rank_colors = {
-            "A": getattr(self, "rank_color_a", DEFAULT_PREFS["rank_color_a"]),
-            "B": getattr(self, "rank_color_b", DEFAULT_PREFS["rank_color_b"]),
-            "C": getattr(self, "rank_color_c", DEFAULT_PREFS["rank_color_c"]),
-        }
-        rank_hex = rank_colors.get(rank, DEFAULT_PREFS["rank_color_a"])
-        show_rank = self.cb_rank.isChecked()
-        bar_color = rank_hex if show_rank else T["border_strong"]
-        self.preview_rank_bar.setStyleSheet(
-            f"QFrame#ednCardPreviewRankBar {{ background-color: {bar_color}; border: none; "
-            f"border-top-left-radius: 5px; border-bottom-left-radius: 5px; }}"
-        )
-
-        # Étoiles "tombé"
-        show_tombe = self.cb_tombe_stars.isChecked()
-        self.preview_tombe_lbl.setVisible(show_tombe)
-        if show_tombe:
-            n_stars = min(3, max(1, int(self.spin_max_tombe_stars.value())))
-            self.preview_tombe_lbl.setText("★" * n_stars)
-            tombe_border = rank_hex if show_rank else T["border_card"]
-            self.preview_tombe_lbl.setStyleSheet(
-                f"QLabel#ednCardPreviewTombe {{ color: #d97706; background: {T['bg_subtle']}; "
-                f"border: 1px solid {tombe_border}; border-radius: 4px; padding: 1px 6px; "
-                f"font-size: 11px; font-weight: 700; }}"
-            )
-
-        # Pictogrammes de spécialité
-        show_icons = self.cb_icons.isChecked()
-        self.preview_icons_lbl.setVisible(show_icons)
-        if show_icons:
-            icon_border = rank_hex if show_rank else T["border_card"]
-            self.preview_icons_lbl.setStyleSheet(
-                f"QLabel#ednCardPreviewIcons {{ color: {T['text_main']}; background: {T['bg_subtle']}; "
-                f"border: 1px solid {icon_border}; border-radius: 4px; padding: 1px 6px; font-size: 12px; }}"
-            )
-
-        # Texte exemple + infobulles symboles
-        if self.cb_symbol_tooltips.isChecked():
-            tip_style = "border-bottom: 1px dotted #64748b; text-decoration: underline; text-decoration-style: dotted;"
-            self.preview_text_lbl.setText(
-                f"<b>Item 145 — Endocardite infectieuse :</b> "
-                f"<span style='{tip_style}' title='Il faut / toujours'>☐</span> hémocultures + "
-                f"<span style='{tip_style}' title='Échographie transthoracique'>ETT</span> avant "
-                f"<span style='{tip_style}' title='Antibiothérapie'>ATB</span> ; "
-                f"<span style='{tip_style}' title='Parfois / il est possible'>◊</span> "
-                f"<span style='{tip_style}' title='Perte de conscience brève'>PDCB</span> si embolie"
-            )
-            self.preview_text_lbl.setToolTip("Infobulles actives : survolez ☐, ETT, ATB, ◊ ou PDCB pendant vos révisions.")
-        else:
-            self.preview_text_lbl.setText(
-                "<b>Item 145 — Endocardite infectieuse :</b> "
-                "☐ hémocultures + ETT avant ATB ; ◊ PDCB si embolie"
-            )
-            self.preview_text_lbl.setToolTip("")
-        self.preview_text_lbl.setStyleSheet(
-            f"QLabel#ednCardPreviewText {{ color: {T['text_main']}; font-size: 12.5px; "
-            f"line-height: 1.4; background: transparent; border: none; }}"
-        )
-
-        # Bordure drapeau réel / virtuel / double drapeau
-        show_flags = self.cb_flags.isChecked()
-        real_color = None
-        virtual_color = None
-        if show_flags:
-            if state in ("real_flag", "both"):
-                real_color = FLAG_COLORS["flag1"]["hex"]
-            elif state == "leech" and self.cb_again_flag.isChecked():
-                leech_key = self.combo_flag_review_leech.currentData() or "flag2"
-                real_color = FLAG_COLORS.get(leech_key, {}).get("hex", "#DD6B20")
-            if state in ("new", "both") and self.cb_virtual_new_pc.isChecked():
-                new_key = self.combo_flag_review_new.currentData() or "flag4"
-                virtual_color = FLAG_COLORS.get(new_key, {}).get("hex", "#3182CE")
-
-        inner_bg = T["bg_dialog"]
-        if show_flags and self.cb_dual_flags_review.isChecked() and virtual_color and real_color:
-            outer_bg = (
-                f"qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-                f"stop:0 {virtual_color}, stop:0.499 {virtual_color}, "
-                f"stop:0.501 {real_color}, stop:1 {real_color})"
-            )
-        else:
-            active_color = real_color or virtual_color
-            outer_bg = active_color if active_color else T["border_card"]
-
-        self.preview_card_outer.setStyleSheet(
-            f"QFrame#ednCardPreviewOuter {{ background: {outer_bg}; border: none; border-radius: 7px; }}"
-        )
-        self.preview_card_inner.setStyleSheet(
-            f"QFrame#ednCardPreviewInner {{ background-color: {inner_bg}; border: none; border-radius: 5px; }}"
-        )
-
-
 
     def _is_linked_cards_active(self) -> bool:
 
@@ -3413,6 +3223,7 @@ class EDNSettingsDialog(QDialog):
             "cb_qa_browse",
             "cb_qa_unsuspend_a",
             "cb_qa_unsuspend_all",
+            "cb_qa_smart_sort",
             "cb_qa_scaffold",
             "cb_qa_ordered_start",
             "cb_qa_sort_toggle",
@@ -3646,6 +3457,7 @@ class EDNSettingsDialog(QDialog):
                 "quick_actions_show_browse": "cb_qa_browse",
                 "quick_actions_show_unsuspend_a": "cb_qa_unsuspend_a",
                 "quick_actions_show_unsuspend_all": "cb_qa_unsuspend_all",
+                "quick_actions_show_smart_sort": "cb_qa_smart_sort",
                 "quick_actions_show_scaffold_learn_now": "cb_qa_scaffold",
                 "quick_actions_show_ordered_start": "cb_qa_ordered_start",
                 "quick_actions_show_sort_toggle": "cb_qa_sort_toggle",

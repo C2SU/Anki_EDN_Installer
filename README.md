@@ -20,7 +20,7 @@ Extension tout-en-un pour installer, configurer, personnaliser et utiliser le pa
 - **Synchronisation AnkiWeb préalable** pour sécuriser votre collection avant les réglages.
 - **Installation automatique en 1 clic** des 5 greffons essentiels : *AnkiCollab* (`1957538407`), *Lier les Cartes* (`445658251`), *EDN Stat* (`1674438508`), *BetterSearch* (`1052724801`), *Symbols As You Type* (`2040501954`).
 - **Abonnement AnkiCollab automatique** dès la connexion au compte (`mango-may-georgia-eleven-moon-orange`).
-- **Préréglage « Anki EDN »** : 50 nouvelles cartes/jour, révisions illimitées (`9999`), FSRS activé (rétention 88 %), enfouissement des cartes sœurs et seuil Leech à 12 échecs avec suspension automatique.
+- **Préréglage « Anki EDN »** : 50 nouvelles cartes/jour, révisions illimitées (`9999`), FSRS activé (rétention 88 %), enfouissement des cartes sœurs et seuil Leech à 12 échecs avec suspension automatique. Les préréglages FSRS existants sont automatiquement détectés et préservés par défaut (et les anciens préréglages ne sont jamais supprimés).
 - **Réparation et alignement NID intégrés** : rétablit automatiquement les identifiants des cartes liées dès la fin du téléchargement sans altérer vos intervalles FSRS.
 - **Suivi post-mise à jour** : détecte après synchronisation les nouvelles cartes suspendues dans les items déjà travaillés (`EDN::item-*`) et les cartes apprises modifiées (`tag:MAJ::*`).
 
@@ -35,10 +35,10 @@ Accessible depuis l'écran d'accueil, le menu **Anki EDN**, le générateur de p
 - Accessible depuis le bouton **Générateur de paquets filtrés** sur l'écran d'accueil (à côté de **Débloquer un item étudié**), le menu **Anki EDN** ou `Ctrl + Alt + F`.
 - Navigation dans les **367 items EDN** par spécialité et par item, plus une section dédiée aux **ECOS (`EDN::SDD`)** épinglée en tête d'arborescence.
 - **Portée configurable** : *Volet matière de l'item seul (Recommandé)* vs *Item complet*, avec réglage du **seuil minimal de rattachement matière (%)**.
-- **Contrôles complets** : filtre *Sélection uniquement* avec ordonnancement prioritaire des matières de haut en bas (glisser-déposer ou boutons *Monter* / *Descendre*) pour maîtriser l'attribution des cartes multi-taggées, case *Rééchelonner selon les réponses (FSRS actif)* et bouton **Supprimer l'arborescence**.
-- **Boutons rapides sur l'écran d'aperçu** : *Voir dans l'explorateur*, *Dé-suspendre rangs A*, *Dé-suspendre tout* et *Tri intelligent + Learn Now* (chaque sous-élément de l'encadré « Actions rapides EDN » est désactivable individuellement dans `Paramètres EDN > Outils & Maintenance`).
-- **Accès direct depuis la roue de réglage (`Roue de réglage > Anki EDN`)** : ouvre le générateur, régénère ou vide tous les paquets (ou une matière ciblée), lance la révision ordonnée, supprime l'arborescence ou accède aux actions rapides d'un item directement depuis l'écran d'accueil.
-- **Révision ordonnée (item par item, facilité décroissante)** : quantifie chaque item sur l'ensemble de ses sous-parties tout en triant au sein de l'item (*Généralités* puis sous-items), préserve `Ctrl+Z` (annulation native sans saut d'item), se lance ou se reprend via `Ctrl + Alt + G`, et propose les actions *Passer l'item* (`Alt + Droite`) et *Passer la matière* (`Alt + Maj + Droite`) dans le menu contextuel du Reviewer (avec affichage du raccourci actif) et au clavier en révision comme sur l'aperçu.
+- **Contrôles complets** : filtre *Sélection uniquement* avec ordonnancement prioritaire des matières de haut en bas (glisser-déposer ou boutons *Monter* / *Descendre*) pour maîtriser l'attribution des cartes multi-taggées, mode d'ordre **Tri intelligent** (*Sommaire -> Définitions & Sémiologie -> Examens complémentaires -> Thérapeutique & Scores*, préservé lors des régénérations et de la révision ordonnée sans altérer les échéances FSRS), case *Rééchelonner selon les réponses (FSRS actif)* et bouton **Supprimer l'arborescence**.
+- **Boutons rapides sur l'écran d'aperçu** : *Voir dans l'explorateur*, *Dé-suspendre rangs A*, *Dé-suspendre tout*, *Tri intelligent* (réordonne sur place les cartes du paquet sans forcer Learn Now) et *Tri intelligent + Learn Now* (chaque sous-élément de l'encadré « Actions rapides EDN » est désactivable individuellement dans `Paramètres EDN > Outils & Maintenance`).
+- **Accès direct depuis la roue de réglage (`Roue de réglage > Anki EDN`)** : ouvre le générateur, régénère ou vide tous les paquets (ou une matière ciblée), lance la révision ordonnée, supprime l'arborescence ou accède aux actions rapides d'un item (dont *Tri intelligent*) directement depuis l'écran d'accueil.
+- **Révision ordonnée (item par item, facilité décroissante ou tri intelligent)** : choix du critère de tri des items dans l'écran principal et en révision ordonnée (**Numéro**, **Cartes dues ↓**, **Part due / désuspendues ↓** pour cibler le retard réel indépendamment de la taille de l'item, ou **Part due / total ↓**), bascule rapide *Tri intelligent des cartes* sur l'aperçu matière/racine, quantifie chaque item sur l'ensemble de ses sous-parties tout en triant au sein de l'item (*Généralités* puis sous-items), préserve `Ctrl+Z` (annulation native sans saut d'item), se lance ou se reprend via `Ctrl + Alt + G`, et propose les actions *Passer l'item* (`Alt + Droite`) et *Passer la matière* (`Alt + Maj + Droite`) dans le menu contextuel du Reviewer (avec affichage du raccourci actif) et au clavier en révision comme sur l'aperçu.
 
 ### 4. Protection des champs & menus contextuels
 - **Protection automatique des champs modifiés** : appose `AnkiCollab_Protect::<Champ>` dès que vous modifiez un champ localement (bouton **Protéger maintenant les champs modifiés** pour un scan immédiat).
@@ -64,7 +64,7 @@ Accessible depuis l'écran d'accueil, le menu **Anki EDN**, le générateur de p
 | `Ctrl + Alt + F` | Ouvrir le générateur hiérarchique de paquets filtrés EDN |
 | `Ctrl + Alt + R` | Régénérer tous les paquets filtrés EDN |
 | `Ctrl + Shift + E` | Vider tous les paquets filtrés EDN |
-| `Ctrl + Alt + G` | Commencer ou reprendre la révision guidée |
+| `Ctrl + Alt + G` | Commencer, mettre en pause vers l'aperçu (comme `S`) ou reprendre la révision guidée |
 | `Alt + Droite` | Passer l'item courant en révision ordonnée (Révision & Aperçu) |
 | `Alt + Maj + Droite` | Passer la matière courante en révision ordonnée (Révision & Aperçu) |
 

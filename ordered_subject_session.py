@@ -4,8 +4,10 @@ sans retour au menu principal, avec infobulle native Anki,
 protection contre l'annulation (Ctrl+Z) et contrôles pour passer un item ou une matière.
 """
 
+import importlib
+import re
 import time
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any, Tuple, Callable
 
 from aqt import mw, gui_hooks
 from aqt.qt import QTimer
@@ -13,7 +15,13 @@ from aqt.utils import tooltip
 
 from .filtered_decks import (
     ROOT_DECK_NAME,
+    ORDERED_MINDMAP_OFF,
+    ORDERED_MINDMAP_AFTER,
+    ORDERED_MINDMAP_BEFORE,
+    ORDERED_MINDMAP_BOTH,
+    VALID_ORDERED_MINDMAP_MODES,
     load_filtered_decks_settings,
+    resolve_item_sort_mode,
     get_subject_ordered_leaf_decks,
     get_root_ordered_leaf_decks,
     prepare_ordered_subject_decks,
@@ -59,6 +67,70 @@ def _get_start_resume_shortcut() -> str:
         return ORDERED_START_RESUME_DEFAULT
 
 
+def _get_mindmap_controller() -> Any:
+    """Retourne le contrôleur Anki_EDN_Mindmap si l'add-on est installé et chargé."""
+    for pkg in ("Anki_EDN_Mindmap", "2104016098"):
+        try:
+            mod = importlib.import_module(f"{pkg}.mindmap_panel")
+            ctrl = getattr(mod, "controller", None)
+            if ctrl is not None:
+                return ctrl
+        except Exception:
+            continue
+    return None
+
+
+def _detect_items_from_tags(tags: List[str]) -> List[str]:
+    for pkg in ("Anki_EDN_Mindmap", "2104016098"):
+        try:
+            tb = importlib.import_module(f"{pkg}.tree_builder")
+            fn = getattr(tb, "detect_items_for_note_tags", None)
+            if callable(fn):
+                return list(fn(tags))
+        except Exception:
+            continue
+    out: List[str] = []
+    for t in tags:
+        m = re.match(r"^(?:edn::)?(item(?:[_-]|::)\d+[^:]*)", t.strip(), re.IGNORECASE)
+        if m:
+            base = f"edn::{m.group(1).lower()}" if t.lower().startswith("edn::") else m.group(1).lower()
+            if base not in out:
+                out.append(base)
+    return out
+
+
+def _resolve_edn_item_key_for_entry(col, entry: Dict[str, Any]) -> Optional[str]:
+    """Résout la clé canonique d'item EDN/SDD associée à un paquet filtré feuille."""
+    if not col or not entry or not entry.get("did"):
+        return None
+    did = int(entry["did"])
+    try:
+        row = col.db.first("SELECT n.tags FROM cards c JOIN notes n ON c.nid = n.id WHERE c.did = ? LIMIT 1", did)
+        if row and row[0]:
+            keys = _detect_items_from_tags(str(row[0]).split())
+            if keys:
+                return keys[0]
+    except Exception:
+        pass
+
+    try:
+        deck = col.decks.get(did)
+        if deck and deck.get("terms"):
+            candidate_tags: List[str] = []
+            for term in deck["terms"]:
+                q = str(term[0] if isinstance(term, (list, tuple)) else term)
+                for m in re.finditer(r'(?<!-)(?:"tag:([^"]+)"|tag:"([^"]+)"|tag:([^\s)"\']+))', q, re.IGNORECASE):
+                    raw_tag = (m.group(1) or m.group(2) or m.group(3) or "").strip().strip('"\'').rstrip('*')
+                    if raw_tag:
+                        candidate_tags.append(raw_tag)
+            keys = _detect_items_from_tags(candidate_tags)
+            if keys:
+                return keys[0]
+    except Exception:
+        pass
+    return None
+
+
 def _format_banner_subtitle(entry: Dict[str, Any], card_count: int, fallback_index: int = 1, fallback_total: int = 1) -> str:
     """Formate le sous-titre de suivi (conservé pour compatibilité interne)."""
     item_idx = int(entry.get("item_index", fallback_index))
@@ -90,9 +162,59 @@ class OrderedSubjectSessionManager:
         self.notify_on_change: bool = True
         self.skipped_items: set = set()
         self.skipped_subjects: set = set()
+        self.mindmap_mode: str = ORDERED_MINDMAP_OFF
         self._undo_in_progress: bool = False
         self._last_undo_monotonic: float = 0.0
         self._skip_in_progress: bool = False
+
+    def _get_effective_mindmap_mode(self) -> str:
+        try:
+            mode = str(load_filtered_decks_settings().get("ordered_mindmap_mode", self.mindmap_mode))
+            if mode in VALID_ORDERED_MINDMAP_MODES:
+                self.mindmap_mode = mode
+                return mode
+        except Exception:
+            pass
+        return self.mindmap_mode if self.mindmap_mode in VALID_ORDERED_MINDMAP_MODES else ORDERED_MINDMAP_OFF
+
+    def _open_mindmap_before(
+        self,
+        col,
+        entry: Dict[str, Any],
+        on_start_review: Optional[Callable[[], None]] = None,
+        full_window: bool = True,
+    ) -> bool:
+        if self._get_effective_mindmap_mode() not in (ORDERED_MINDMAP_BEFORE, ORDERED_MINDMAP_BOTH):
+            return False
+        mm_ctrl = _get_mindmap_controller()
+        if mm_ctrl is None:
+            return False
+        item_key = _resolve_edn_item_key_for_entry(col, entry)
+        if not item_key:
+            return False
+        if entry.get("did") and col and getattr(col, "decks", None):
+            try:
+                col.decks.select(int(entry["did"]))
+            except Exception:
+                pass
+        lbl = str(entry.get("item_label") or entry.get("short_label") or item_key)
+        try:
+            mm_ctrl.open_for_ordered_item_before(
+                item_key,
+                item_label=lbl,
+                on_start_review=on_start_review,
+                full_window=full_window,
+            )
+        except TypeError:
+            mm_ctrl.open_for_ordered_item_before(item_key, item_label=lbl)
+        return True
+
+    def _continue_after_mindmap(self, parent_mw, target_idx: int, target_count: int) -> None:
+        if not parent_mw or not getattr(parent_mw, "col", None):
+            return
+        if not (0 <= target_idx < len(self.leaf_decks)):
+            return
+        self._transition_to_entry(parent_mw, target_idx, target_count)
 
     def stop_session(self) -> None:
         """Réinitialise l'état de la session ordonnée."""
@@ -107,6 +229,9 @@ class OrderedSubjectSessionManager:
         self.paused_did = 0
         self.skipped_items.clear()
         self.skipped_subjects.clear()
+        mm_ctrl = _get_mindmap_controller()
+        if mm_ctrl is not None and hasattr(mm_ctrl, "clear_ordered_banner"):
+            mm_ctrl.clear_ordered_banner()
 
     def pause_session(self, paused_did: int = 0) -> None:
         """Met la session en pause (ex: appui sur S ou Ctrl+Z) tout en conservant le contexte pour reprise."""
@@ -191,21 +316,20 @@ class OrderedSubjectSessionManager:
                 return idx, cnt
         return None, 0
 
-    def _transition_to_entry(
+    def _enter_review_for_entry(
         self,
         parent_mw,
         target_idx: int,
         target_count: int,
         title_prefix: str = "",
     ) -> None:
-        """Bascule immédiatement le Reviewer vers l'entrée `target_idx`."""
+        """Bascule le Reviewer sur l'entrée `target_idx` et affiche la notification."""
+        if not parent_mw or not getattr(parent_mw, "col", None):
+            return
+        if not (0 <= target_idx < len(self.leaf_decks)):
+            return
         col = parent_mw.col
         target_deck = self.leaf_decks[target_idx]
-        self.active = True
-        self.paused = False
-        self.paused_did = 0
-        self.current_index = target_idx
-
         self._skip_in_progress = True
         try:
             col.decks.select(target_deck["did"])
@@ -223,6 +347,52 @@ class OrderedSubjectSessionManager:
             self._show_banner(parent_mw, title, subtitle)
         elif title_prefix:
             _safe_tooltip(title)
+
+    def _enter_entry_or_before_mindmap(
+        self,
+        parent_mw,
+        target_idx: int,
+        target_count: int,
+        *,
+        title_prefix: str = "",
+        allow_before_mindmap: bool = True,
+    ) -> None:
+        """Ouvre la Mindmap pré-item en plein écran si activée, sinon lance directement le Reviewer."""
+        col = parent_mw.col
+        target_deck = self.leaf_decks[target_idx]
+        self.active = True
+        self.paused = False
+        self.paused_did = 0
+        self.current_index = target_idx
+
+        if allow_before_mindmap and self._open_mindmap_before(
+            col,
+            target_deck,
+            on_start_review=lambda idx=target_idx, cnt=target_count, pfx=title_prefix: self._enter_review_for_entry(
+                parent_mw, idx, cnt, title_prefix=pfx
+            ),
+            full_window=True,
+        ):
+            return
+
+        self._enter_review_for_entry(parent_mw, target_idx, target_count, title_prefix=title_prefix)
+
+    def _transition_to_entry(
+        self,
+        parent_mw,
+        target_idx: int,
+        target_count: int,
+        title_prefix: str = "",
+        allow_before_mindmap: bool = True,
+    ) -> None:
+        """Bascule immédiatement vers l'entrée `target_idx` (avec mindmap pré-item si configurée)."""
+        self._enter_entry_or_before_mindmap(
+            parent_mw,
+            target_idx,
+            target_count,
+            title_prefix=title_prefix,
+            allow_before_mindmap=allow_before_mindmap,
+        )
 
     def _finish_session(self, parent_mw, title: str, subtitle: str) -> None:
         """Termine proprement la session ordonnée et revient sur l'aperçu du conteneur."""
@@ -272,7 +442,7 @@ class OrderedSubjectSessionManager:
             return False
 
         settings = load_filtered_decks_settings()
-        sort_by_cards = bool(settings.get("sort_items_by_cards", False))
+        item_sort_mode = resolve_item_sort_mode(settings)
         ignore_subdecks = bool(settings.get("ordered_ignore_subdecks", True))
         if notify_on_change is None:
             notify_on_change = bool(settings.get("ordered_notify_item_change", True))
@@ -281,26 +451,27 @@ class OrderedSubjectSessionManager:
             leaf_decks = get_root_ordered_leaf_decks(
                 col,
                 subject_name,
-                sort_by_cards=sort_by_cards,
                 ignore_subdecks=ignore_subdecks,
+                sort_mode=item_sort_mode,
             )
         else:
-            leaf_decks = get_subject_ordered_leaf_decks(col, subject_name, sort_by_cards=sort_by_cards)
+            leaf_decks = get_subject_ordered_leaf_decks(col, subject_name, sort_mode=item_sort_mode)
 
         if not leaf_decks:
             _safe_tooltip("Aucune carte à réviser dans cette sélection.")
             return False
 
-        prepare_ordered_subject_decks(col, [d["did"] for d in leaf_decks])
-        if is_root:
-            leaf_decks = get_root_ordered_leaf_decks(
-                col,
-                subject_name,
-                sort_by_cards=sort_by_cards,
-                ignore_subdecks=ignore_subdecks,
-            )
-        else:
-            leaf_decks = get_subject_ordered_leaf_decks(col, subject_name, sort_by_cards=sort_by_cards)
+        updated_decks = prepare_ordered_subject_decks(col, [d["did"] for d in leaf_decks])
+        if updated_decks > 0:
+            if is_root:
+                leaf_decks = get_root_ordered_leaf_decks(
+                    col,
+                    subject_name,
+                    ignore_subdecks=ignore_subdecks,
+                    sort_mode=item_sort_mode,
+                )
+            else:
+                leaf_decks = get_subject_ordered_leaf_decks(col, subject_name, sort_mode=item_sort_mode)
 
         if not leaf_decks:
             _safe_tooltip("Aucune carte à réviser dans cette sélection.")
@@ -318,19 +489,11 @@ class OrderedSubjectSessionManager:
         self.notify_on_change = bool(notify_on_change)
         self.skipped_items.clear()
         self.skipped_subjects.clear()
+        mm_mode = str(settings.get("ordered_mindmap_mode", ORDERED_MINDMAP_OFF))
+        self.mindmap_mode = mm_mode if mm_mode in VALID_ORDERED_MINDMAP_MODES else ORDERED_MINDMAP_OFF
 
         first = self.leaf_decks[0]
-        col.decks.select(first["did"])
-        parent_mw.moveToState("review")
-
-        if self.notify_on_change:
-            subj_label = first.get("subject_short", self.subject_short_name)
-            sub_txt = _format_banner_subtitle(first, first["count"], 1, len(self.leaf_decks))
-            self._show_banner(
-                parent_mw,
-                f"{subj_label} — {first['short_label']}",
-                sub_txt,
-            )
+        self._enter_entry_or_before_mindmap(parent_mw, 0, first["count"], allow_before_mindmap=True)
 
         log(
             f"Session ordonnée démarrée pour {self.subject_short_name} : "
@@ -353,7 +516,13 @@ class OrderedSubjectSessionManager:
         if target_idx is not None:
             changed_item = target_idx != self.current_index
             prefix = "" if changed_item else "Reprise : "
-            self._transition_to_entry(parent_mw, target_idx, target_count, title_prefix=prefix)
+            self._transition_to_entry(
+                parent_mw,
+                target_idx,
+                target_count,
+                title_prefix=prefix,
+                allow_before_mindmap=changed_item,
+            )
             return True
 
         subj_short = self.subject_short_name
@@ -368,7 +537,8 @@ class OrderedSubjectSessionManager:
     def start_or_resume_session(self, parent_mw=None) -> bool:
         """
         Démarre une session de révision guidée (matière/racine courante en Overview,
-        sinon paquet racine EDN) ou reprend la session en pause.
+        sinon paquet racine EDN), met en pause vers l'aperçu si déjà en révision
+        (comportement identique à 's'), ou reprend la session en pause.
         """
         target_mw = parent_mw or mw
         if not target_mw or not getattr(target_mw, "col", None):
@@ -378,6 +548,17 @@ class OrderedSubjectSessionManager:
             return self.resume_session(target_mw)
 
         if self.active:
+            if getattr(target_mw, "state", "") == "review":
+                current_did = 0
+                try:
+                    current_did = int(target_mw.col.decks.selected() or 0)
+                except Exception:
+                    current_did = 0
+                if not current_did and 0 <= self.current_index < len(self.leaf_decks):
+                    current_did = int(self.leaf_decks[self.current_index].get("did") or 0)
+                self.pause_session(current_did)
+                target_mw.moveToState("overview")
+                return True
             _safe_tooltip("Une session de révision guidée est déjà en cours.")
             return True
 
@@ -492,10 +673,79 @@ class OrderedSubjectSessionManager:
             self.pause_session(current_did)
             return
 
+        cur_entry = self.leaf_decks[self.current_index] if 0 <= self.current_index < len(self.leaf_decks) else None
         next_idx, next_count = self._find_next_available_index(col, self.current_index + 1)
+        same_item = (
+            cur_entry is not None
+            and next_idx is not None
+            and self._entry_item_key(self.leaf_decks[next_idx]) == self._entry_item_key(cur_entry)
+        )
+        mm_mode = self._get_effective_mindmap_mode()
+        mm_ctrl = _get_mindmap_controller() if mm_mode != ORDERED_MINDMAP_OFF else None
+
+        if mm_mode in (ORDERED_MINDMAP_AFTER, ORDERED_MINDMAP_BOTH) and mm_ctrl is not None and not same_item and cur_entry is not None:
+            finished_key = _resolve_edn_item_key_for_entry(col, cur_entry)
+            if finished_key:
+                cur_lbl = str(cur_entry.get("item_label") or cur_entry.get("short_label") or finished_key)
+                if next_idx is not None:
+                    next_deck = self.leaf_decks[next_idx]
+                    next_lbl = f"{next_deck.get('subject_short', self.subject_short_name)} — {next_deck['short_label']}"
+                    self.pause_session(int(cur_entry["did"]))
+                    self.current_index = next_idx
+                    try:
+                        mm_ctrl.open_for_ordered_item_after(
+                            finished_key,
+                            item_label=cur_lbl,
+                            next_label=next_lbl,
+                            on_continue=lambda idx=next_idx, cnt=next_count: self._continue_after_mindmap(mw, idx, cnt),
+                            full_window=True,
+                        )
+                    except TypeError:
+                        mm_ctrl.open_for_ordered_item_after(
+                            finished_key,
+                            item_label=cur_lbl,
+                            next_label=next_lbl,
+                            on_continue=lambda idx=next_idx, cnt=next_count: self._continue_after_mindmap(mw, idx, cnt),
+                        )
+                    return
+
+                subj_did = self.subject_did
+                subj_short = self.subject_short_name
+                total_items = int(self.leaf_decks[-1].get("item_total_count", len(self.leaf_decks))) if self.leaf_decks else 0
+                should_notify = self.notify_on_change
+
+                self.stop_session()
+                if subj_did:
+                    col.decks.select(subj_did)
+                    if getattr(mw, "overview", None):
+                        QTimer.singleShot(0, lambda: mw.overview.refresh())
+                if should_notify:
+                    self._show_banner(mw, f"{subj_short} terminée", f"{total_items} / {total_items} items révisés")
+
+                try:
+                    mm_ctrl.open_for_ordered_item_after(
+                        finished_key,
+                        item_label=cur_lbl,
+                        next_label=None,
+                        on_continue=None,
+                        full_window=True,
+                    )
+                except TypeError:
+                    mm_ctrl.open_for_ordered_item_after(
+                        finished_key,
+                        item_label=cur_lbl,
+                        next_label=None,
+                        on_continue=None,
+                    )
+                return
+
         if next_idx is not None:
-            self.current_index = next_idx
             next_deck = self.leaf_decks[next_idx]
+            if not same_item and mm_mode in (ORDERED_MINDMAP_BEFORE, ORDERED_MINDMAP_BOTH) and mm_ctrl is not None:
+                self._enter_entry_or_before_mindmap(mw, next_idx, next_count, allow_before_mindmap=True)
+                return
+
+            self.current_index = next_idx
             col.decks.select(next_deck["did"])
             QTimer.singleShot(0, lambda: mw.moveToState("review"))
 

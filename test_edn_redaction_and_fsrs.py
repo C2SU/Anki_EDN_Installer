@@ -245,21 +245,22 @@ def test_apply_initial_bullet_does_not_overwrite_existing_list():
 
 
 def test_repeated_load_note_does_not_reinsert_bullet_after_user_clears():
-    """Calling _on_editor_load_note again on the same Note must not re-insert a cleared bullet."""
+    """Editor set_note / loadNote must not eagerly pre-fill Verso or re-insert on reload."""
     editor = MagicMock()
     editor.addMode = True
     editor._edn_bullet_init_note_ref = None
     editor._edn_bullet_init_note_id = None
 
-    note = DummyNote("Basique-EDN-Picat-8b691", {"Recto": "Question", "Verso": ""})
+    note = DummyNote(
+        "Basique-EDN-Picat-8b691",
+        {"Recto": "Question", "Verso": "", "Infos supplémentaires": "<ul><li><br></li></ul>"},
+    )
     editor.note = note
 
     with patch("Anki_EDN_Installer.editor_bullet_guide.is_bullet_guide_enabled", return_value=True):
         _on_editor_set_note(editor, note)
-        assert note["Verso"] == DEFAULT_INITIAL_BULLET
-
-        # User intentionally clears the Verso field
-        note["Verso"] = ""
+        assert note["Verso"] == ""
+        assert note["Infos supplémentaires"] == ""
 
         # Editor reloads the same note instance (e.g. after focus/save/update)
         _on_editor_load_note(editor)
@@ -300,9 +301,21 @@ def test_strip_empty_list_items_and_clean_ghost_bullets():
     nested_html = "<ul><li>Médicaments<ul><li>CAR-T cells</li><li>IL-2</li></ul></li></ul>"
     assert strip_empty_list_items(nested_html) == nested_html
 
-    # Media, <kbd> links, and '<' math comparisons must be preserved
-    media_kbd_html = '<ul><li><img src="x.png"></li><li><kbd class="clickable_cards">123</kbd></li><li>Ratio < 1.2</li></ul>'
+    # Media, <kbd> links, <sub>/<sup>, and '<' math comparisons must be preserved
+    media_kbd_html = '<ul><li><img src="x.png"></li><li><kbd class="clickable_cards">123</kbd></li><li>PKD<sub>1</sub> &amp; Ca<sup>2+</sup> Ratio < 1.2</li></ul>'
     assert strip_empty_list_items(media_kbd_html) == media_kbd_html
+
+    # Double-bullet wrapper after sibling <li> moves nested list inside preceding <li>
+    double_after_sibling = "<ul><li>α FdR</li><li><ul><li>HTA</li><li>Tabac</li></ul></li></ul>"
+    assert strip_empty_list_items(double_after_sibling) == "<ul><li>α FdR<ul><li>HTA</li><li>Tabac</li></ul></li></ul>"
+
+    # Double-bullet wrapper at list start (paste-into-bullet) unwraps redundant outer <li><ul>
+    double_at_start = "<ul><li><ul><li>HTA</li><li>Tabac</li></ul></li></ul>"
+    assert strip_empty_list_items(double_at_start) == "<ul><li>HTA</li><li>Tabac</li></ul>"
+
+    # Empty nested <ul><li><br></li></ul> is removed without leaving empty <ul></ul>
+    empty_nested = "<ul><li>α FdR</li><li><ul><li><br></li></ul></li></ul>"
+    assert strip_empty_list_items(empty_nested) == "<ul><li>α FdR</li></ul>"
 
     # Integration with clean_empty_bullets_from_note
     note = DummyNote(
@@ -314,31 +327,48 @@ def test_strip_empty_list_items_and_clean_ghost_bullets():
 
 
 def test_editor_will_load_note_js_guards():
-    """Verify JS injection respects addMode, Cloze exclusion, Shadow DOM, and avoids click/focusin."""
+    """Verify JS injection uses lazy beforeinput/compositionstart, dynamic data-index, and stable note key."""
     ed_browser = MagicMock()
     ed_browser.addMode = False
     n_basic = DummyNote("Basique-EDN-Picat-8b691", {"Recto": "", "Verso": ""})
     n_cloze = DummyNote("Texte à trous-EDN-Picat-918aa", {"Texte": "", "Infos supplémentaires": ""})
 
     with patch("Anki_EDN_Installer.editor_bullet_guide.is_bullet_guide_enabled", return_value=True):
-        # 1. Browser / EditCurrent (addMode=False): resets target indices, no insertUnorderedList
+        # 1. Browser / EditCurrent (addMode=False): resets target indices, no beforeinput/insertUnorderedList
         js_browser = _on_editor_will_load_note("/*base*/", n_basic, ed_browser)
         assert "window._ednBulletTargetIndices=[];" in js_browser
+        assert 'window._ednBulletNoteKey="";' in js_browser
         assert "insertUnorderedList" not in js_browser
+        assert "beforeinput" not in js_browser
 
-        # 2. AddCards + Cloze: resets target indices, no insertUnorderedList
+        # 2. AddCards + Cloze: resets target indices, no beforeinput/insertUnorderedList
         ed_add = MagicMock()
         ed_add.addMode = True
         js_cloze = _on_editor_will_load_note("/*base*/", n_cloze, ed_add)
         assert "window._ednBulletTargetIndices=[];" in js_cloze
+        assert 'window._ednBulletNoteKey="";' in js_cloze
         assert "insertUnorderedList" not in js_cloze
+        assert "beforeinput" not in js_cloze
 
-        # 3. AddCards + EDN Basique: Shadow-DOM-aware, focus-only (no click or container focusin)
+        # 3. AddCards + EDN Basique: lazy beforeinput/compositionstart, dynamic host data-index, no focus/execCommand
         js_add = _on_editor_will_load_note("/*base*/", n_basic, ed_add)
         assert "shadowRoot" in js_add
-        assert "insertUnorderedList" in js_add
+        assert "host" in js_add
+        assert "data-index" in js_add
+        assert "beforeinput" in js_add
+        assert "insertText" in js_add
+        assert "compositionstart" in js_add
+        assert "_ednBulletNoteKey" in js_add
+        assert "insertUnorderedList" not in js_add
+        assert 'editable.addEventListener("focus"' not in js_add
         assert 'container.addEventListener("focusin"' not in js_add
         assert 'editable.addEventListener("click"' not in js_add
+
+        # 4. Reloading the same note instance keeps the same _ednBulletNoteKey
+        js_add_reload = _on_editor_will_load_note("/*base*/", n_basic, ed_add)
+        expected_key = f'window._ednBulletNoteKey = "{id(n_basic)}:Basique-EDN-Picat-8b691";'
+        assert expected_key in js_add
+        assert expected_key in js_add_reload
 
 
 # =============================================================================
@@ -496,6 +526,49 @@ def test_fsrs_no_notification_before_3_weeks():
          patch("Anki_EDN_Installer.fsrs.time.time", return_value=now):
         fsrs.check_fsrs_status()
         mock_popup.assert_called_once()
+
+
+def test_fsrs_open_deck_options_uses_aqt_deckoptions():
+    """Verify FSRSReminderDialog.on_open_deck_options uses aqt.deckoptions instead of mw.onDeckOptions."""
+    from aqt.qt import QApplication
+    import aqt.deckoptions as deckoptions
+    from Anki_EDN_Installer import fsrs
+
+    _app = QApplication.instance() or QApplication([])
+
+    edn_deck = {"id": 101, "name": "Anki EDN", "dyn": 0}
+    selected_deck = {"id": 202, "name": "Default", "dyn": 0}
+
+    # Case 1: configured deck_name exists
+    fake_mw = MagicMock()
+    del fake_mw.onDeckOptions  # Ensure AnkiQt has no onDeckOptions attribute
+    fake_mw.col.decks.id_for_name.return_value = 101
+    fake_mw.col.decks.get.side_effect = lambda did: edn_deck if did == 101 else selected_deck
+
+    with patch.object(fsrs, "mw", fake_mw), \
+         patch.object(fsrs, "get_config", return_value={"deck_name": "Anki EDN"}), \
+         patch.object(fsrs, "tooltip") as mock_tooltip, \
+         patch.object(deckoptions, "display_options_for_deck") as mock_display:
+        dlg = fsrs.FSRSReminderDialog()
+        dlg.on_open_deck_options()
+        mock_display.assert_called_once_with(edn_deck)
+        mock_tooltip.assert_not_called()
+
+    # Case 2: id_for_name returns None -> fallback to selected()
+    fake_mw2 = MagicMock()
+    del fake_mw2.onDeckOptions
+    fake_mw2.col.decks.id_for_name.return_value = None
+    fake_mw2.col.decks.selected.return_value = 202
+    fake_mw2.col.decks.get.side_effect = lambda did: selected_deck if did == 202 else None
+
+    with patch.object(fsrs, "mw", fake_mw2), \
+         patch.object(fsrs, "get_config", return_value={"deck_name": "Anki EDN"}), \
+         patch.object(fsrs, "tooltip") as mock_tooltip, \
+         patch.object(deckoptions, "display_options_for_deck") as mock_display:
+        dlg = fsrs.FSRSReminderDialog()
+        dlg.on_open_deck_options()
+        mock_display.assert_called_once_with(selected_deck)
+        mock_tooltip.assert_not_called()
 
 
 

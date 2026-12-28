@@ -331,13 +331,27 @@ class FSRSReminderDialog(QDialog):
     def on_open_deck_options(self):
         """Open Anki's Deck Options dialog for the Anki EDN deck (or current deck)."""
         try:
-            if mw and mw.col:
-                cfg = get_config()
-                target_name = str(cfg.get("deck_name", "Anki EDN"))
-                did = mw.col.decks.id_for_name(target_name)
-                if not did:
-                    did = mw.col.decks.selected()
-                mw.onDeckOptions(did)
+            if not (mw and mw.col):
+                return
+            import aqt.deckoptions as deckoptions
+
+            cfg = get_config()
+            target_name = str(cfg.get("deck_name", "Anki EDN"))
+            did = mw.col.decks.id_for_name(target_name)
+            if not did:
+                did = mw.col.decks.selected()
+            deck = mw.col.decks.get(did) if did else None
+            if deck is None:
+                deck = mw.col.decks.current()
+            if deck is None:
+                raise RuntimeError("Aucun paquet disponible.")
+
+            if hasattr(deckoptions, "display_options_for_deck"):
+                deckoptions.display_options_for_deck(deck)
+            elif hasattr(deckoptions, "display_options_for_deck_id"):
+                deckoptions.display_options_for_deck_id(deck["id"])
+            else:
+                deckoptions.DeckOptionsDialog(mw, deck)
         except Exception as e:
             log(f"[fsrs] Erreur ouverture options: {e}")
             tooltip(f"Impossible d'ouvrir les options du paquet : {e}", parent=self)
